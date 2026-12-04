@@ -1,0 +1,27 @@
+[package]
+name = "remind-native"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust UI for Remind (no webview)"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+cosmic-text = "0.19"
+env_logger = "0.11"
+log = "0.4"
+remind = { path = ".." }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+softbuffer = "0.4"
+tiny-skia = { version = "0.12", features = ["png-format"] }
+winit = "0.30"
+
+# Painting is CPU-bound: unoptimized tiny-skia/cosmic-text make even a simple
+# hover redraw take ~45 ms. Optimize dependencies fully and our own crate
+# lightly so dev builds stay responsive without losing symbols.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

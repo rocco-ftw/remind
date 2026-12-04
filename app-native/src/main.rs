@@ -1,0 +1,1410 @@
+//! Remind, native.
+//!
+//! A winit window painted with tiny-skia and shaped with cosmic-text. No web
+//! engine, no HTML, no CSS runtime: the layout in `ui.rs` is the stylesheet.
+
+// A GUI app should never open a console window, in release or debug.
+#![windows_subsystem = "windows"]
+
+mod gfx;
+mod icons;
+mod svg;
+mod text;
+mod theme;
+mod toast;
+mod tray;
+mod ui;
+
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, bail};
+use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveDate, NaiveTime};
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
+use winit::raw_window_handle::HasWindowHandle;
+use winit::window::{CursorIcon, Icon, Window, WindowId, WindowLevel};
+
+use remind_core::config::Config;
+use remind_core::model::{NewReminder, Reminder};
+use remind_core::notify::{Notifier, SoundNotifier, SystemNotifier};
+use remind_core::store::Store;
+
+use crate::gfx::Canvas;
+
+const POLL: Duration = Duration::from_secs(1);
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_NAME: &str = "Remind";
+
+struct App {
+    window: Option<Rc<Window>>,
+    context: Option<softbuffer::Context<Rc<Window>>>,
+    surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
+    ui: ui::Ui,
+    layout: Option<ui::Layout>,
+    cursor: (f32, f32),
+    mods: ModifiersState,
+    last_poll: Instant,
+    last_tick: Instant,
+    store: Option<Store>,
+    scale: f32,
+    cfg: Config,
+    cfg_path: Option<PathBuf>,
+    notifier: Arc<dyn Notifier>,
+    default_time: NaiveTime,
+    surface_size: (u32, u32),
+    frames: FrameStats,
+    toasts: Vec<ToastWin>,
+    toast_queue: Arc<Mutex<Vec<Reminder>>>,
+}
+
+/// One live popup notification window.
+struct ToastWin {
+    window: Rc<Window>,
+    reminder: Reminder,
+    layout: ui::ToastLayout,
+    /// 0 = Snooze, 1 = Dismiss.
+    hover: Option<u8>,
+    created: Instant,
+    layer: toast::Layer,
+    slot: usize,
+}
+
+/// Hands fired reminders to the UI thread, which opens the layered popups.
+struct PopupNotifier {
+    queue: Arc<Mutex<Vec<Reminder>>>,
+    fallback: SystemNotifier,
+}
+
+impl Notifier for PopupNotifier {
+    fn notify(&self, title: &str, body: &str) -> anyhow::Result<()> {
+        self.fallback.notify(title, body)
+    }
+
+    fn fire(&self, r: &Reminder) -> anyhow::Result<()> {
+        self.queue
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(r.clone());
+        Ok(())
+    }
+}
+
+/// Rolling frame timing, summarised every 60 frames when `REMIND_FRAME_DEBUG`
+/// is set. Interval is measured between redraw starts, which is what the user
+/// actually perceives while moving the mouse.
+#[derive(Default)]
+struct FrameStats {
+    n: u32,
+    last: Option<Instant>,
+    sum_interval: Duration,
+    max_interval: Duration,
+    sum_draw: Duration,
+    max_draw: Duration,
+    sum_present: Duration,
+    max_present: Duration,
+}
+
+impl FrameStats {
+    fn record(&mut self, draw: Duration, present: Duration) {
+        if let Some(prev) = self.last {
+            let interval = prev.elapsed();
+            self.sum_interval += interval;
+            self.max_interval = self.max_interval.max(interval);
+        }
+        self.last = Some(Instant::now());
+        self.sum_draw += draw;
+        self.max_draw = self.max_draw.max(draw);
+        self.sum_present += present;
+        self.max_present = self.max_present.max(present);
+        self.n += 1;
+        if self.n < 60 {
+            return;
+        }
+        if std::env::var_os("REMIND_FRAME_DEBUG").is_some() {
+            let n = self.n as f64;
+            log::info!(
+                "frames={} interval avg={:.2}ms max={:.2}ms | draw avg={:.2}ms max={:.2}ms | present avg={:.2}ms max={:.2}ms",
+                self.n,
+                self.sum_interval.as_secs_f64() * 1e3 / n,
+                self.max_interval.as_secs_f64() * 1e3,
+                self.sum_draw.as_secs_f64() * 1e3 / n,
+                self.max_draw.as_secs_f64() * 1e3,
+                self.sum_present.as_secs_f64() * 1e3 / n,
+                self.max_present.as_secs_f64() * 1e3,
+            );
+        }
+        *self = FrameStats::default();
+    }
+}
+
+impl App {
+    fn new() -> App {
+        let store = remind_core::store::default_data_path()
+            .ok()
+            .map(Store::new);
+        let cfg_path = remind_core::config::Config::resolve_path(None).ok();
+        let cfg = cfg_path
+            .as_ref()
+            .and_then(|p| remind_core::config::Config::load(p).ok())
+            .unwrap_or_default();
+        let default_time = cfg
+            .default_time_of_day()
+            .unwrap_or_else(|_| NaiveTime::from_hms_opt(9, 0, 0).unwrap());
+        let toast_queue = Arc::new(Mutex::new(Vec::new()));
+        let notifier = SoundNotifier::wrap(Arc::new(PopupNotifier {
+            queue: toast_queue.clone(),
+            fallback: SystemNotifier { timeout_secs: cfg.notification_timeout_secs },
+        }));
+        let mut ui = ui::Ui::new(true);
+        if let Some(s) = &store {
+            if let Ok(list) = s.read(|db| Ok(db.reminders.clone())) {
+                ui.reminders = list;
+            }
+        }
+        App {
+            window: None,
+            context: None,
+            surface: None,
+            ui,
+            layout: None,
+            cursor: (-1.0, -1.0),
+            mods: ModifiersState::empty(),
+            last_poll: Instant::now(),
+            last_tick: Instant::now(),
+            store,
+            scale: 1.0,
+            cfg,
+            cfg_path,
+            notifier,
+            default_time,
+            surface_size: (0, 0),
+            frames: FrameStats::default(),
+            toasts: Vec::new(),
+            toast_queue,
+        }
+    }
+
+    fn reload(&mut self) -> bool {
+        let Some(store) = &self.store else { return false };
+        let Ok(list) = store.read(|db| Ok(db.reminders.clone())) else {
+            return false;
+        };
+        if list == self.ui.reminders {
+            return false;
+        }
+        self.ui.reminders = list;
+        true
+    }
+
+    fn redraw(&self) {
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
+    }
+
+    /// Moves queued firings onto the UI thread and opens their popups.
+    fn drain_toasts(&mut self, event_loop: &ActiveEventLoop) {
+        let pending: Vec<Reminder> = {
+            let mut q = self.toast_queue.lock().unwrap_or_else(|p| p.into_inner());
+            std::mem::take(&mut *q)
+        };
+        for r in pending {
+            self.open_toast(event_loop, r);
+        }
+    }
+
+    fn open_toast(&mut self, event_loop: &ActiveEventLoop, reminder: Reminder) {
+        let Some(slot) =
+            (0..toast::TOAST_SLOTS).find(|i| !self.toasts.iter().any(|t| t.slot == *i))
+        else {
+            log::warn!("all toast slots are busy");
+            return;
+        };
+        let scale = event_loop
+            .primary_monitor()
+            .map(|m| m.scale_factor())
+            .unwrap_or(1.0) as f32;
+        let w = (toast::TOAST_W * scale).round().max(1.0) as u32;
+        let h = (toast::TOAST_H * scale).round().max(1.0) as u32;
+        let (_, _, right, bottom) = toast::work_area();
+        let gap = (8.0 * scale).round() as i32;
+        let x = right - w as i32 - (8.0 * scale).round() as i32;
+        let y = bottom - h as i32 - (12.0 * scale).round() as i32 - slot as i32 * (h as i32 + gap);
+
+        let attrs = Window::default_attributes()
+            .with_title("Remind")
+            .with_inner_size(PhysicalSize::new(w, h))
+            .with_position(PhysicalPosition::new(x, y))
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_window_level(WindowLevel::AlwaysOnTop)
+            .with_active(false)
+            .with_visible(false)
+            .with_theme(Some(winit::window::Theme::Dark));
+        let window = match event_loop.create_window(attrs) {
+            Ok(w) => Rc::new(w),
+            Err(e) => {
+                log::error!("cannot create toast window: {e}");
+                return;
+            }
+        };
+        let Some(mut layer) = toast::Layer::attach(&window) else {
+            log::error!("cannot attach layered surface to toast window");
+            return;
+        };
+
+        let scale = window.scale_factor() as f32;
+        let size = window.inner_size();
+        let layout = self.ui.layout_toast_card(
+            &reminder,
+            size.width as f32 / scale,
+            size.height as f32 / scale,
+            scale,
+        );
+        // Paint the first animation frame before showing, so the window never
+        // flashes an opaque rectangle.
+        if let Some(mut canvas) = Canvas::new(size.width, size.height, scale) {
+            self.ui.draw_toast_card(&mut canvas, &layout, None, 0.0, 8.0);
+            layer.present(&canvas.pixmap);
+        }
+        // Not `window.set_visible`: winit re-applies its window style on show,
+        // which clears WS_EX_LAYERED and leaves an opaque black rectangle.
+        toast::show_no_activate(&window);
+        window.request_redraw();
+        self.toasts.push(ToastWin {
+            window,
+            reminder,
+            layout,
+            hover: None,
+            created: Instant::now(),
+            layer,
+            slot,
+        });
+    }
+
+    fn render_toast(&mut self, id: WindowId) {
+        let Some(i) = self.toasts.iter().position(|t| t.window.id() == id) else { return };
+        let size = self.toasts[i].window.inner_size();
+        let scale = self.toasts[i].window.scale_factor() as f32;
+        let Some(mut canvas) = Canvas::new(size.width, size.height, scale) else { return };
+        let (layout, hover, created) = {
+            let t = &self.toasts[i];
+            (t.layout.clone(), t.hover, t.created)
+        };
+        let p = (created.elapsed().as_secs_f32() / 0.24).clamp(0.0, 1.0);
+        let e = ease_out(p);
+        self.ui
+            .draw_toast_card(&mut canvas, &layout, hover, e, 8.0 * (1.0 - e));
+        self.toasts[i].layer.present(&canvas.pixmap);
+    }
+
+    fn toast_event(&mut self, id: WindowId, event: WindowEvent) {
+        let Some(i) = self.toasts.iter().position(|t| t.window.id() == id) else { return };
+        match event {
+            WindowEvent::CloseRequested => {
+                self.toasts.remove(i);
+            }
+            WindowEvent::RedrawRequested => self.render_toast(id),
+            WindowEvent::CursorMoved { position, .. } => {
+                let scale = self.toasts[i].window.scale_factor() as f32;
+                let (x, y) = (position.x as f32 / scale, position.y as f32 / scale);
+                let l = &self.toasts[i].layout;
+                let hover = if l.snooze.contains(x, y) {
+                    Some(0)
+                } else if l.dismiss.contains(x, y) {
+                    Some(1)
+                } else {
+                    None
+                };
+                if hover != self.toasts[i].hover {
+                    self.toasts[i].hover = hover;
+                    self.toasts[i]
+                        .window
+                        .set_cursor(if hover.is_some() { CursorIcon::Pointer } else { CursorIcon::Default });
+                    self.toasts[i].window.request_redraw();
+                }
+            }
+            WindowEvent::CursorLeft { .. } => {
+                if self.toasts[i].hover.take().is_some() {
+                    self.toasts[i].window.set_cursor(CursorIcon::Default);
+                    self.toasts[i].window.request_redraw();
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => match self.toasts[i].hover {
+                Some(0) => self.snooze_toast(i),
+                Some(1) => {
+                    self.toasts.remove(i);
+                }
+                _ => {}
+            },
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed
+                    && matches!(event.logical_key, WinitKey::Named(NamedKey::Escape))
+                {
+                    self.toasts.remove(i);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `toast_snooze` from the webview build: repeating reminders fork a new
+    /// one-shot copy, plain reminders are moved in place.
+    fn snooze_toast(&mut self, i: usize) {
+        let r = self.toasts[i].reminder.clone();
+        let until = Local::now() + ChronoDuration::seconds(r.snooze_secs);
+        self.mutate(move |db, now| {
+            if r.repeat_secs.is_some() || !r.repeat_days.is_empty() {
+                let mut snoozed = r.clone();
+                snoozed.id = db.alloc_id()?;
+                snoozed.due = until;
+                snoozed.fired = false;
+                snoozed.repeat_secs = None;
+                snoozed.repeat_days.clear();
+                snoozed.snoozed_count = r.snoozed_count.saturating_add(1);
+                snoozed.created = Some(now);
+                db.reminders.push(snoozed);
+            } else if let Some(x) = db.reminders.iter_mut().find(|x| x.id == r.id) {
+                x.due = until;
+                x.fired = false;
+                x.snoozed_count = x.snoozed_count.saturating_add(1);
+            }
+            Ok(())
+        });
+        self.toasts.remove(i);
+    }
+
+    fn logical_size(&self) -> (f32, f32) {
+        match &self.window {
+            Some(w) => {
+                let s = w.inner_size();
+                (s.width as f32 / self.scale, s.height as f32 / self.scale)
+            }
+            None => (0.0, 0.0),
+        }
+    }
+
+    fn render(&mut self) {
+        let t_frame = Instant::now();
+        let Some(window) = self.window.clone() else { return };
+        let size = window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        let scale = window.scale_factor() as f32;
+        self.scale = scale;
+
+        let Some(mut canvas) = Canvas::new(size.width, size.height, scale) else {
+            return;
+        };
+        let now = Local::now();
+        let (lw, lh) = (size.width as f32 / scale, size.height as f32 / scale);
+        let layout = self.ui.layout(lw, lh, scale, now);
+        self.ui.hovered_card = layout.card_at(self.cursor.0, self.cursor.1);
+        self.ui.hover = layout.hit(self.cursor.0, self.cursor.1, self.ui.hovered_card);
+        let t_layout = t_frame.elapsed();
+
+        self.ui.draw(&mut canvas, &layout, now);
+        let t_draw = t_frame.elapsed();
+        if t_draw > Duration::from_millis(12) && std::env::var_os("REMIND_FRAME_DEBUG").is_some() {
+            log::info!(
+                "slow frame layout={:.1}ms draw={:.1}ms",
+                t_layout.as_secs_f64() * 1e3,
+                (t_draw - t_layout).as_secs_f64() * 1e3
+            );
+        }
+
+        let cursor = if self.ui.hover.as_ref().is_some_and(|a| a.is_text_input()) {
+            CursorIcon::Text
+        } else if self.ui.hover.is_some() {
+            CursorIcon::Pointer
+        } else {
+            CursorIcon::Default
+        };
+        window.set_cursor(cursor);
+        self.layout = Some(layout);
+
+        let Some(surface) = self.surface.as_mut() else { return };
+        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
+            return;
+        };
+        if self.surface_size != (size.width, size.height) {
+            if surface.resize(w, h).is_err() {
+                return;
+            }
+            self.surface_size = (size.width, size.height);
+        }
+        let Ok(mut buffer) = surface.buffer_mut() else { return };
+        // The canvas is opaque and tiny-skia stores premultiplied RGBA, so the
+        // straight RGB bytes are already what softbuffer wants; only R and B
+        // swap places (0x00RRGGBB). Skipping `demultiply()` here saves a float
+        // divide per pixel on every frame.
+        for (dst, px) in buffer.iter_mut().zip(canvas.pixmap.data().chunks_exact(4)) {
+            *dst = (px[2] as u32) | ((px[1] as u32) << 8) | ((px[0] as u32) << 16);
+        }
+        let _ = buffer.present();
+        let t_present = t_frame.elapsed() - t_draw;
+
+        self.frames.record(t_draw, t_present);
+    }
+
+    /// Applies a change to the store, then re-reads it so the UI matches disk.
+    fn mutate<F>(&mut self, f: F)
+    where
+        F: FnOnce(&mut remind_core::model::Db, DateTime<Local>) -> anyhow::Result<()>,
+    {
+        let now = Local::now();
+        let result = match &self.store {
+            Some(store) => store.modify(|db| f(db, now)),
+            None => return,
+        };
+        match result {
+            Ok(()) => {
+                self.reload();
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                self.ui.notify(msg);
+            }
+        }
+        self.redraw();
+    }
+
+    fn snooze(&mut self, id: u64, when: &str) {
+        let now = Local::now();
+        let Ok(due) = remind_core::timeparse::parse_due(when, now, self.default_time) else {
+            return;
+        };
+        if due <= now {
+            return;
+        }
+        self.mutate(move |db, _| {
+            for r in db.reminders.iter_mut().filter(|r| r.id == id) {
+                r.due = due;
+                r.fired = false;
+                r.snoozed_count = r.snoozed_count.saturating_add(1);
+            }
+            Ok(())
+        });
+    }
+
+    // ------------------------------------------------------------------ dialog
+
+    fn new_reminder(&mut self) {
+        let secs = self.cfg.snooze_duration().num_seconds();
+        self.ui
+            .open_dialog(ui::Dialog::new_now(Local::now(), secs));
+        self.redraw();
+    }
+
+    fn edit_reminder(&mut self, id: u64) {
+        if let Some(r) = self.ui.reminders.iter().find(|r| r.id == id).cloned() {
+            self.ui.open_dialog(ui::Dialog::from_reminder(&r));
+            self.redraw();
+        }
+    }
+
+    fn save_dialog(&mut self) {
+        let Some(d) = self.ui.dialog.clone() else { return };
+        let now = Local::now();
+        if let Some(p) = d.problem(now) {
+            self.ui.notify(p);
+            self.redraw();
+            return;
+        }
+        let Some(due) = d.first_due(now) else { return };
+        let message = match remind_core::model::validate_message(&d.title.text) {
+            Ok(m) => m,
+            Err(e) => {
+                self.ui.notify(format!("{e:#}"));
+                self.redraw();
+                return;
+            }
+        };
+        let description = d.desc.text.trim().to_string();
+        let repeat_days = if d.repeat {
+            let mut v = d.days_list();
+            v.sort_unstable();
+            v
+        } else {
+            Vec::new()
+        };
+        let repeat_secs = if d.repeat { None } else { d.kept };
+        let tags = remind_core::model::normalize_tags(vec![d.tags.text.clone()]);
+        let sound = ui::SOUNDS[d.sound].0.to_string();
+        let snooze_secs = ui::SNOOZES[d.snooze].0;
+        let editing = d.editing;
+
+        let result = match &self.store {
+            Some(store) => store.modify(move |db| {
+                if let Some(id) = editing {
+                    let r = db
+                        .reminders
+                        .iter_mut()
+                        .find(|r| r.id == id)
+                        .ok_or_else(|| anyhow!("no reminder with id {id}"))?;
+                    r.message = message;
+                    r.description = description;
+                    r.due = due;
+                    r.repeat_secs = repeat_secs;
+                    r.repeat_days = repeat_days;
+                    r.tags = tags;
+                    r.sound = sound;
+                    r.snooze_secs = snooze_secs;
+                    if due > now {
+                        r.fired = false;
+                    }
+                } else {
+                    db.add_full(
+                        NewReminder {
+                            message,
+                            description,
+                            due,
+                            repeat_secs,
+                            repeat_days,
+                            tags,
+                            sound,
+                            snooze_secs,
+                        },
+                        now,
+                    )?;
+                }
+                Ok(())
+            }),
+            None => return,
+        };
+        match result {
+            Ok(()) => {
+                self.reload();
+                self.ui.close_dialog();
+            }
+            Err(e) => {
+                let msg = format!("{e:#}");
+                self.ui.notify(msg);
+            }
+        }
+        self.redraw();
+    }
+
+    fn step_hour(&mut self, d: i32) {
+        if let Some(dlg) = self.ui.dialog.as_mut() {
+            dlg.hour = (((dlg.hour as i32 - 1 + d + 12) % 12) + 1) as u32;
+        }
+    }
+
+    fn step_minute(&mut self, d: i32) {
+        if let Some(dlg) = self.ui.dialog.as_mut() {
+            dlg.minute = ((dlg.minute as i32 + d + 60) % 60) as u32;
+        }
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    fn load_settings(&mut self) {
+        let f = &mut self.ui.settings_form;
+        f.snooze = ui::Input::new(self.cfg.default_snooze.clone());
+        f.time = ui::Input::new(self.cfg.default_time.clone());
+        f.poll = ui::Input::new(self.cfg.poll_secs.to_string());
+        f.autostart = autostart_enabled();
+        f.focus = None;
+        f.saved = false;
+        f.saved_at = None;
+        f.error = None;
+        f.loaded = true;
+    }
+
+    fn save_settings(&mut self) {
+        let f = self.ui.settings_form.clone();
+        let mut cfg = self.cfg.clone();
+        match f.poll.text.trim().parse::<u64>() {
+            Ok(v) => cfg.poll_secs = v,
+            Err(_) => {
+                self.ui.settings_form.error =
+                    Some("invalid value for config key 'poll_secs'".to_string());
+                self.redraw();
+                return;
+            }
+        }
+        cfg.default_snooze = f.snooze.text.trim().to_string();
+        cfg.default_time = f.time.text.trim().to_string();
+
+        let saved = match &self.cfg_path {
+            Some(path) => cfg.save(path),
+            None => Err(anyhow!("cannot determine a config directory")),
+        };
+        match saved {
+            Ok(()) => {
+                self.ui.settings_form.error = None;
+                self.ui.settings_form.saved = true;
+                self.ui.settings_form.saved_at = Some(Instant::now());
+                self.cfg = cfg;
+                if let Ok(t) = self.cfg.default_time_of_day() {
+                    self.default_time = t;
+                }
+                self.notifier = SoundNotifier::wrap(Arc::new(SystemNotifier {
+                    timeout_secs: self.cfg.notification_timeout_secs,
+                }));
+                self.last_tick = Instant::now();
+            }
+            Err(e) => self.ui.settings_form.error = Some(format!("{e:#}")),
+        }
+        self.redraw();
+    }
+
+    fn test_notification(&mut self) {
+        let r = Reminder::adhoc(
+            "Test reminder",
+            "This is how your reminders will look.",
+            Local::now(),
+        );
+        if let Err(e) = self.notifier.fire(&r) {
+            self.ui.notify(format!("{e:#}"));
+        }
+    }
+
+    fn toggle_autostart(&mut self) {
+        let on = !self.ui.settings_form.autostart;
+        match set_autostart(on) {
+            Ok(()) => self.ui.settings_form.autostart = autostart_enabled(),
+            Err(e) => self.ui.notify(format!("{e:#}")),
+        }
+        self.redraw();
+    }
+
+    fn open_data_dir(&mut self) {
+        let dir = self
+            .store
+            .as_ref()
+            .and_then(|s| s.path.parent().map(|p| p.to_path_buf()));
+        let Some(dir) = dir else {
+            self.ui.notify("no data directory");
+            return;
+        };
+        if let Err(e) = remind_core::util::open_path(&dir) {
+            self.ui.notify(format!("{e:#}"));
+        }
+    }
+
+    // ------------------------------------------------------------------ input
+
+    fn wheel(&mut self, dy: f32) {
+        if dy == 0.0 {
+            return;
+        }
+        let (x, y) = self.cursor;
+        let Some(l) = &self.layout else { return };
+        if let Some(d) = &l.dialog {
+            let step = if dy < 0.0 { 1 } else { -1 };
+            if d.digit[0].contains(x, y)
+                || d.chev_up[0].contains(x, y)
+                || d.chev_dn[0].contains(x, y)
+            {
+                self.step_hour(step);
+            } else if d.digit[1].contains(x, y)
+                || d.chev_up[1].contains(x, y)
+                || d.chev_dn[1].contains(x, y)
+            {
+                self.step_minute(step);
+            } else {
+                self.ui.dialog_scroll += dy;
+            }
+        } else if l.settings.is_some() {
+            self.ui.settings_scroll += dy;
+        } else {
+            self.ui.page_scroll += dy;
+        }
+        self.redraw();
+    }
+
+    fn key(&mut self, key: ui::Key, shift: bool) {
+        let now = Local::now();
+        if self.ui.dialog.is_some() {
+            if let Some(a) = self.ui.key(key, shift, now) {
+                self.apply(a);
+            }
+            self.redraw();
+            return;
+        }
+
+        let ctrl = self.mods.control_key();
+        if ctrl {
+            match key {
+                ui::Key::Char(c) => match c.to_ascii_lowercase() {
+                    'n' => self.new_reminder(),
+                    'f' => {
+                        self.ui.view_settings = false;
+                        self.ui.search_focus = true;
+                        self.redraw();
+                    }
+                    ',' => self.open_settings(),
+                    _ => {}
+                },
+                _ => {}
+            }
+            return;
+        }
+
+        if key == ui::Key::Escape {
+            if !self.ui.search.text.is_empty() {
+                self.ui.search = ui::Input::default();
+            } else {
+                self.ui.selected.clear();
+            }
+            self.redraw();
+            return;
+        }
+
+        if let Some(a) = self.ui.key(key, shift, now) {
+            self.apply(a);
+        }
+        self.redraw();
+    }
+
+    fn open_settings(&mut self) {
+        self.ui.view_settings = true;
+        self.ui.search_focus = false;
+        self.load_settings();
+        self.redraw();
+    }
+
+    fn click(&mut self) {
+        let Some(layout) = &self.layout else { return };
+        let Some(action) = layout.hit(self.cursor.0, self.cursor.1, self.ui.hovered_card) else {
+            // Clicking empty space blurs the search box.
+            if self.ui.search_focus {
+                self.ui.search_focus = false;
+                self.redraw();
+            }
+            return;
+        };
+        log::info!("action: {action:?}");
+        self.apply(action);
+    }
+
+    fn apply(&mut self, action: ui::Action) {
+        use ui::Action as A;
+        match action {
+            A::Brand | A::Dashboard => {
+                self.ui.view_settings = false;
+                self.ui.tag = None;
+                self.ui.search_focus = false;
+            }
+            A::Settings => self.open_settings(),
+            A::Tab(tab) => self.ui.tab = tab,
+            A::Tag(name) => {
+                self.ui.tag = if self.ui.tag.as_deref() == Some(name.as_str()) {
+                    None
+                } else {
+                    Some(name)
+                };
+                self.ui.view_settings = false;
+            }
+            A::Fold => self.ui.compact = !self.ui.compact,
+            A::ClearTag => self.ui.tag = None,
+            A::Test => self.test_notification(),
+            A::Search => {
+                self.ui.search_focus = true;
+                self.ui.poke_caret();
+            }
+            A::New => self.new_reminder(),
+            A::CardToggle(id) => {
+                if !self.ui.selected.insert(id) {
+                    self.ui.selected.remove(&id);
+                }
+            }
+            A::CardDone(id) => {
+                self.mutate(move |db, now| {
+                    for r in db.reminders.iter_mut().filter(|r| r.id == id) {
+                        r.complete(now);
+                    }
+                    Ok(())
+                });
+            }
+            A::CardSnooze(id) => {
+                let when = self
+                    .ui
+                    .reminders
+                    .iter()
+                    .find(|r| r.id == id)
+                    .map(|r| format!("{}s", r.snooze_secs))
+                    .unwrap_or_else(|| "10m".to_string());
+                self.snooze(id, &when);
+            }
+            A::CardMini(id, mini) => {
+                let when = match mini {
+                    ui::Mini::Plus10m => "10m",
+                    ui::Mini::Plus1h => "1h",
+                    ui::Mini::Tomorrow => "tomorrow",
+                };
+                self.snooze(id, when);
+            }
+            A::CardEdit(id) => self.edit_reminder(id),
+            A::CardDuplicate(id) => {
+                self.mutate(move |db, now| {
+                    if let Some(mut c) = db.reminders.iter().find(|r| r.id == id).cloned() {
+                        c.id = db.alloc_id()?;
+                        c.fired = false;
+                        c.snoozed_count = 0;
+                        c.last_fired = None;
+                        c.created = Some(now);
+                        if c.due <= now {
+                            c.due = now + ChronoDuration::minutes(10);
+                        }
+                        db.reminders.push(c);
+                    }
+                    Ok(())
+                });
+            }
+            A::CardRemove(id) => {
+                self.ui.selected.remove(&id);
+                self.mutate(move |db, _| {
+                    db.reminders.retain(|r| r.id != id);
+                    Ok(())
+                });
+            }
+
+            // ----------------------------------------------------- bulk bar
+            A::BulkDone => {
+                let ids: Vec<u64> = self.ui.selected.iter().copied().collect();
+                self.ui.selected.clear();
+                self.ui.bulk_armed = false;
+                self.mutate(move |db, now| {
+                    for r in db.reminders.iter_mut().filter(|r| ids.contains(&r.id)) {
+                        r.complete(now);
+                    }
+                    Ok(())
+                });
+            }
+            A::BulkSnooze => {
+                let ids: Vec<u64> = self.ui.selected.iter().copied().collect();
+                self.ui.selected.clear();
+                self.ui.bulk_armed = false;
+                let now = Local::now();
+                let Ok(due) = remind_core::timeparse::parse_due("10m", now, self.default_time)
+                else {
+                    return;
+                };
+                self.mutate(move |db, _| {
+                    for r in db.reminders.iter_mut().filter(|r| ids.contains(&r.id)) {
+                        r.due = due;
+                        r.fired = false;
+                        r.snoozed_count = r.snoozed_count.saturating_add(1);
+                    }
+                    Ok(())
+                });
+            }
+            A::BulkDelete => {
+                if !self.ui.bulk_armed {
+                    self.ui.bulk_armed = true;
+                    self.ui.bulk_armed_at = Some(Instant::now());
+                } else {
+                    let ids: Vec<u64> = self.ui.selected.iter().copied().collect();
+                    self.ui.selected.clear();
+                    self.ui.bulk_armed = false;
+                    self.ui.bulk_armed_at = None;
+                    self.mutate(move |db, _| {
+                        db.reminders.retain(|r| !ids.contains(&r.id));
+                        Ok(())
+                    });
+                }
+            }
+            A::BulkClear => {
+                self.ui.selected.clear();
+                self.ui.bulk_armed = false;
+                self.ui.bulk_armed_at = None;
+            }
+
+            // ------------------------------------------------------- dialog
+            A::DlgClose => self.ui.close_dialog(),
+            A::DlgSave => self.save_dialog(),
+            A::DlgDelete => {
+                let Some(d) = self.ui.dialog.as_mut() else { return };
+                if !d.armed {
+                    d.armed = true;
+                    d.armed_at = Some(Instant::now());
+                } else if let Some(id) = d.editing {
+                    self.ui.selected.remove(&id);
+                    self.ui.close_dialog();
+                    self.mutate(move |db, _| {
+                        db.reminders.retain(|r| r.id != id);
+                        Ok(())
+                    });
+                }
+            }
+            A::DlgPlay => {
+                if let Some(d) = &self.ui.dialog {
+                    remind_core::sound::play(ui::SOUNDS[d.sound].0);
+                }
+            }
+            A::DlgHourUp => self.step_hour(1),
+            A::DlgHourDown => self.step_hour(-1),
+            A::DlgMinUp => self.step_minute(1),
+            A::DlgMinDown => self.step_minute(-1),
+            A::DlgAmPm => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    d.pm = !d.pm;
+                }
+            }
+            A::DlgRepeat => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    d.repeat = !d.repeat;
+                }
+            }
+            A::DlgDay(i) => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    if let Some(slot) = d.days.get_mut(i as usize) {
+                        *slot = !*slot;
+                    }
+                }
+            }
+            A::DlgSound => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    d.menu = Some(0);
+                    d.cal_open = false;
+                }
+            }
+            A::DlgSnooze => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    d.menu = Some(1);
+                    d.cal_open = false;
+                }
+            }
+            A::DlgField(i) => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    d.focus = Some(i);
+                    d.menu = None;
+                    d.cal_open = false;
+                }
+                self.ui.poke_caret();
+            }
+            A::DlgCalendar => {
+                let Some(d) = self.ui.dialog.as_mut() else { return };
+                if d.cal_open {
+                    d.cal_open = false;
+                } else {
+                    let base = ui::parse_date(d.date.text.trim())
+                        .or_else(|| d.first_due(Local::now()).map(|x| x.date_naive()))
+                        .unwrap_or_else(|| Local::now().date_naive());
+                    d.cal_year = base.year();
+                    d.cal_month = base.month();
+                    d.cal_open = true;
+                    d.menu = None;
+                    d.focus = Some(2);
+                }
+            }
+            A::DlgCalPrev | A::DlgCalNext => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    let step = if action == A::DlgCalPrev { -1 } else { 1 };
+                    let (year, month) = ui::shift_month(d.cal_year, d.cal_month, step);
+                    d.cal_year = year;
+                    d.cal_month = month;
+                }
+            }
+            A::DlgCalDay(day) => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    if let Some(date) = NaiveDate::from_ymd_opt(d.cal_year, d.cal_month, day) {
+                        d.date = ui::Input::new(date.format("%m/%d/%Y").to_string());
+                        d.focus = Some(2);
+                        d.cal_open = false;
+                    }
+                }
+            }
+            A::DlgCalToday => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    d.date =
+                        ui::Input::new(Local::now().date_naive().format("%m/%d/%Y").to_string());
+                    d.focus = Some(2);
+                    d.cal_open = false;
+                }
+            }
+            A::DlgCalClear => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    d.date = ui::Input::default();
+                    d.focus = Some(2);
+                    d.cal_open = false;
+                }
+            }
+            A::DlgCalClose => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    d.cal_open = false;
+                }
+            }
+            A::DlgNext => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    d.date = ui::Input::default();
+                }
+            }
+            A::DlgMenu(i) => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    match d.menu {
+                        Some(0) => {
+                            d.sound = i as usize;
+                            remind_core::sound::play(ui::SOUNDS[d.sound].0);
+                        }
+                        Some(1) => d.snooze = i as usize,
+                        _ => {}
+                    }
+                    d.menu = None;
+                }
+            }
+
+            // ----------------------------------------------------- settings
+            A::SetField(i) => {
+                self.ui.settings_form.focus = Some(i);
+                self.ui.settings_form.saved = false;
+                self.ui.poke_caret();
+            }
+            A::SetSave => self.save_settings(),
+            A::SetTest => self.test_notification(),
+            A::SetAutostart => self.toggle_autostart(),
+            A::SetOpenDir => self.open_data_dir(),
+            A::ToastDismiss => self.ui.toast = None,
+        }
+        self.redraw();
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let start_minimized = std::env::args().any(|a| a == "--minimized");
+        let attrs = Window::default_attributes()
+            .with_title("Remind")
+            .with_inner_size(LogicalSize::new(980.0, 660.0))
+            .with_min_inner_size(LogicalSize::new(720.0, 480.0))
+            .with_visible(!start_minimized)
+            .with_theme(Some(winit::window::Theme::Dark));
+        let window = match event_loop.create_window(attrs) {
+            Ok(w) => Rc::new(w),
+            Err(e) => {
+                log::error!("cannot create window: {e}");
+                event_loop.exit();
+                return;
+            }
+        };
+        let context = softbuffer::Context::new(window.clone()).expect("softbuffer context");
+        let surface = softbuffer::Surface::new(&context, window.clone()).expect("softbuffer surface");
+
+        if let Some(icon) = window_icon() {
+            window.set_window_icon(Some(icon));
+        }
+
+        // The tray needs the window icon, so it is installed after `set_window_icon`.
+        let hwnd = window
+            .window_handle()
+            .ok()
+            .and_then(|h| match h.as_raw() {
+                winit::raw_window_handle::RawWindowHandle::Win32(w) => Some(w.hwnd.get() as isize),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let tray_ok = hwnd != 0 && tray::install(hwnd);
+        if !tray_ok {
+            log::warn!("tray unavailable, close will quit");
+            // Never start invisible without a way to bring the window back.
+            window.set_visible(true);
+        }
+
+        self.scale = window.scale_factor() as f32;
+        self.window = Some(window.clone());
+        self.context = Some(context);
+        self.surface = Some(surface);
+        window.request_redraw();
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        let is_main = self.window.as_ref().is_some_and(|w| w.id() == id);
+        if !is_main {
+            self.toast_event(id, event);
+            return;
+        }
+        match event {
+            WindowEvent::CloseRequested => {
+                if tray::enabled() {
+                    if let Some(w) = &self.window {
+                        w.set_visible(false);
+                    }
+                } else {
+                    event_loop.exit();
+                }
+            }
+            WindowEvent::RedrawRequested => self.render(),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                self.redraw();
+            }
+            WindowEvent::ModifiersChanged(mods) => {
+                self.mods = mods.state();
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let next = (position.x as f32 / self.scale, position.y as f32 / self.scale);
+                if (next.0 - self.cursor.0).abs() > 0.01 || (next.1 - self.cursor.1).abs() > 0.01 {
+                    self.cursor = next;
+                    self.redraw();
+                }
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor = (-1.0, -1.0);
+                self.redraw();
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                self.click();
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let dy = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y * 100.0,
+                    MouseScrollDelta::PixelDelta(p) => -p.y as f32,
+                };
+                self.wheel(dy);
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state != ElementState::Pressed {
+                    return;
+                }
+                let Some(key) = translate_key(&event.logical_key) else { return };
+                let shift = self.mods.shift_key();
+                self.key(key, shift);
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let start = Instant::now();
+        let mut dirty = false;
+
+        // Tray requests arrive on the window proc; apply them through winit so
+        // its visibility state stays in sync.
+        if tray::take_hide() {
+            if let Some(w) = &self.window {
+                w.set_visible(false);
+            }
+        }
+        if tray::take_show() {
+            if let Some(w) = &self.window {
+                w.set_visible(true);
+                w.set_minimized(false);
+                w.focus_window();
+                w.request_redraw();
+            }
+            dirty = true;
+        }
+        if tray::take_quit() {
+            tray::remove();
+            event_loop.exit();
+            return;
+        }
+
+        if self.last_poll.elapsed() >= POLL {
+            self.last_poll = start;
+            self.reload();
+            // Countdowns and the dialog summary tick once a second.
+            dirty = true;
+        }
+
+        if self.ui.toast.as_ref().is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(7)) {
+            self.ui.toast = None;
+            dirty = true;
+        }
+        if let Some(d) = &mut self.ui.dialog {
+            if d.armed && d.armed_at.is_some_and(|t| t.elapsed() >= Duration::from_secs(3)) {
+                d.armed = false;
+                dirty = true;
+            }
+        }
+        if self.ui.bulk_armed
+            && (self.ui.selected.is_empty()
+                || self
+                    .ui
+                    .bulk_armed_at
+                    .is_some_and(|t| t.elapsed() >= Duration::from_secs(3)))
+        {
+            self.ui.bulk_armed = false;
+            self.ui.bulk_armed_at = None;
+            dirty = true;
+        }
+        if self.ui.settings_form.saved
+            && self
+                .ui
+                .settings_form
+                .saved_at
+                .is_some_and(|t| t.elapsed() >= Duration::from_millis(1800))
+        {
+            self.ui.settings_form.saved = false;
+            dirty = true;
+        }
+
+        let poll = Duration::from_secs(self.cfg.poll_secs.max(1));
+        if self.last_tick.elapsed() >= poll {
+            self.last_tick = start;
+            let now = Local::now();
+            if let Some(store) = &self.store {
+                match remind_core::daemon::tick(store, &*self.notifier, now) {
+                    Ok(n) if n > 0 => {
+                        self.reload();
+                        dirty = true;
+                    }
+                    Ok(_) => {}
+                    Err(e) => log::warn!("tick failed: {e:#}"),
+                }
+            }
+        }
+
+        // The notifier only queues: windows are created here, on the loop.
+        self.drain_toasts(event_loop);
+
+        let animating = self
+            .toasts
+            .iter()
+            .any(|t| t.created.elapsed() < Duration::from_millis(260));
+        if animating {
+            for t in &self.toasts {
+                if t.created.elapsed() < Duration::from_millis(260) {
+                    t.window.request_redraw();
+                }
+            }
+        }
+
+        let editing = self.ui.editing();
+        let blink_due = editing && self.ui.caret_needs_paint();
+        if dirty || blink_due {
+            self.redraw();
+        }
+        let wait = if animating {
+            Duration::from_millis(16)
+        } else if editing {
+            self.ui.caret_wait().min(POLL)
+        } else {
+            POLL
+        };
+        event_loop.set_control_flow(ControlFlow::WaitUntil(start + wait));
+    }
+}
+
+/// CSS `ease-out` = `cubic-bezier(0, 0, 0.58, 1)`.
+fn ease_out(p: f32) -> f32 {
+    let x = p.clamp(0.0, 1.0);
+    let mut lo = 0.0f32;
+    let mut hi = 1.0f32;
+    for _ in 0..18 {
+        let mid = (lo + hi) * 0.5;
+        if bezier_axis(mid, 0.0, 0.58) < x {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    bezier_axis((lo + hi) * 0.5, 0.0, 1.0)
+}
+
+fn bezier_axis(t: f32, p1: f32, p2: f32) -> f32 {
+    let u = 1.0 - t;
+    3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t
+}
+
+fn translate_key(key: &WinitKey) -> Option<ui::Key> {
+    match key {
+        WinitKey::Named(named) => Some(match named {
+            NamedKey::Escape => ui::Key::Escape,
+            NamedKey::Enter => ui::Key::Enter,
+            NamedKey::Tab => ui::Key::Tab,
+            NamedKey::Backspace => ui::Key::Backspace,
+            NamedKey::Delete => ui::Key::Delete,
+            NamedKey::ArrowLeft => ui::Key::Left,
+            NamedKey::ArrowRight => ui::Key::Right,
+            NamedKey::ArrowUp => ui::Key::Up,
+            NamedKey::ArrowDown => ui::Key::Down,
+            NamedKey::Home => ui::Key::Home,
+            NamedKey::End => ui::Key::End,
+            NamedKey::Space => ui::Key::Char(' '),
+            _ => return None,
+        }),
+        WinitKey::Character(s) => Some(ui::Key::Char(s.chars().next()?)),
+        _ => None,
+    }
+}
+
+/// `HKCU\...\Run` is what the Tauri autolaunch plugin uses on Windows, so the
+/// native build reads and writes the same place.
+fn autostart_enabled() -> bool {
+    std::process::Command::new("reg")
+        .args(["query", RUN_KEY, "/v", RUN_NAME])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn set_autostart(on: bool) -> anyhow::Result<()> {
+    let status = if on {
+        let exe = std::env::current_exe()?;
+        let value = format!("\"{}\" --minimized", exe.display());
+        std::process::Command::new("reg")
+            .args([
+                "add", RUN_KEY, "/v", RUN_NAME, "/t", "REG_SZ", "/d", &value, "/f",
+            ])
+            .status()?
+    } else {
+        // Deleting a value that is not there exits 1; that is fine.
+        let _ = std::process::Command::new("reg")
+            .args(["delete", RUN_KEY, "/v", RUN_NAME, "/f"])
+            .status();
+        return Ok(());
+    };
+    if !status.success() {
+        bail!("could not update the login item");
+    }
+    Ok(())
+}
+
+/// The app icon, straight from the brand mark.
+fn window_icon() -> Option<Icon> {
+    let pixmap = tiny_skia::Pixmap::decode_png(include_bytes!("../assets/logo.png")).ok()?;
+    let mut rgba = Vec::with_capacity((pixmap.width() * pixmap.height() * 4) as usize);
+    for px in pixmap.pixels() {
+        let c = px.demultiply();
+        rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
+    }
+    Icon::from_rgba(rgba, pixmap.width(), pixmap.height()).ok()
+}
+
+/// A windows-subsystem binary has no console, so warnings and errors go to a
+/// log file next to the reminder store instead of stderr.
+fn init_log() {
+    let mut builder =
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"));
+    if let Ok(store_path) = remind_core::store::default_data_path() {
+        if let Some(dir) = store_path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+            if let Ok(file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("remind.log"))
+            {
+                builder.target(env_logger::Target::Pipe(Box::new(file)));
+            }
+        }
+    }
+    let _ = builder.try_init();
+}
+
+fn main() {
+    init_log();
+    let event_loop = EventLoop::new().expect("event loop");
+    event_loop.set_control_flow(ControlFlow::Wait);
+    let mut app = App::new();
+    if let Err(e) = event_loop.run_app(&mut app) {
+        log::error!("event loop failed: {e}");
+    }
+}

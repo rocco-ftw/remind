@@ -1,0 +1,237 @@
+//! System tray icon and close-to-tray behaviour.
+//!
+//! `winit` has no tray API, so this module talks to the shell directly:
+//! `Shell_NotifyIconW` adds the icon, and the main window's proc is subclassed
+//! to receive its callback message and the close button. The window proc only
+//! records intent; the event loop applies it through winit in `about_to_wait`,
+//! so winit's own window state never goes stale.
+//!
+//! Matches the Tauri tray: tooltip "Remind", menu "Show Remind" / "Quit",
+//! left click shows the window, right click opens the menu.
+
+use std::ffi::c_void;
+use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+
+const WM_CLOSE: u32 = 0x0010;
+const WM_NULL: u32 = 0x0000;
+const WM_APP: u32 = 0x8000;
+const WM_CONTEXTMENU: u32 = 0x007B;
+const WM_LBUTTONUP: u32 = 0x0202;
+const WM_RBUTTONUP: u32 = 0x0205;
+const WM_GETICON: u32 = 0x007F;
+const TRAY_MSG: u32 = WM_APP + 1;
+
+const GWLP_WNDPROC: i32 = -4;
+const NIM_ADD: u32 = 0x0000;
+const NIM_DELETE: u32 = 0x0002;
+const NIF_MESSAGE: u32 = 0x0001;
+const NIF_ICON: u32 = 0x0002;
+const NIF_TIP: u32 = 0x0004;
+
+const MF_STRING: u32 = 0x0000;
+const TPM_RETURNCMD: u32 = 0x0100;
+const TPM_RIGHTBUTTON: u32 = 0x0002;
+
+const ICON_SMALL2: usize = 2;
+const ICON_SMALL: usize = 0;
+const IDI_APPLICATION: usize = 32512;
+
+static PREV_PROC: AtomicIsize = AtomicIsize::new(0);
+static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+static SHOW_REQ: AtomicBool = AtomicBool::new(false);
+static HIDE_REQ: AtomicBool = AtomicBool::new(false);
+static QUIT_REQ: AtomicBool = AtomicBool::new(false);
+static ENABLED: AtomicBool = AtomicBool::new(false);
+
+#[repr(C)]
+#[derive(Default)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+struct NotifyIconDataW {
+    cb_size: u32,
+    hwnd: isize,
+    uid: u32,
+    flags: u32,
+    callback_message: u32,
+    icon: isize,
+    tip: [u16; 128],
+    state: u32,
+    state_mask: u32,
+    info: [u16; 256],
+    version: u32,
+    info_title: [u16; 64],
+    info_flags: u32,
+    guid: [u8; 16],
+    balloon_icon: isize,
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    fn Shell_NotifyIconW(msg: u32, data: *mut NotifyIconDataW) -> i32;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+    fn CallWindowProcW(prev: isize, hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
+    fn SendMessageW(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
+    fn PostMessageW(hwnd: isize, msg: u32, w: usize, l: isize) -> i32;
+    fn SetForegroundWindow(hwnd: isize) -> i32;
+    fn CreatePopupMenu() -> isize;
+    fn AppendMenuW(menu: isize, flags: u32, id: usize, item: *const u16) -> i32;
+    fn TrackPopupMenu(
+        menu: isize,
+        flags: u32,
+        x: i32,
+        y: i32,
+        reserved: i32,
+        hwnd: isize,
+        rect: *const c_void,
+    ) -> i32;
+    fn DestroyMenu(menu: isize) -> i32;
+    fn GetCursorPos(p: *mut Point) -> i32;
+    fn LoadIconW(instance: isize, name: *const u16) -> isize;
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Adds the tray icon. Returns `false` when the shell refuses it, in which
+/// case closing the window must quit (same fallback as the Tauri build).
+pub fn install(hwnd: isize) -> bool {
+    unsafe {
+        let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wndproc as isize);
+        PREV_PROC.store(prev, Ordering::SeqCst);
+        MAIN_HWND.store(hwnd, Ordering::SeqCst);
+
+        let mut icon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL2, 0);
+        if icon == 0 {
+            icon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0);
+        }
+        if icon == 0 {
+            icon = LoadIconW(0, IDI_APPLICATION as *const u16);
+        }
+
+        let mut data = NotifyIconDataW {
+            cb_size: std::mem::size_of::<NotifyIconDataW>() as u32,
+            hwnd,
+            uid: 1,
+            flags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            callback_message: TRAY_MSG,
+            icon,
+            tip: [0; 128],
+            state: 0,
+            state_mask: 0,
+            info: [0; 256],
+            version: 0,
+            info_title: [0; 64],
+            info_flags: 0,
+            guid: [0; 16],
+            balloon_icon: 0,
+        };
+        let tip = wide("Remind");
+        data.tip[..tip.len()].copy_from_slice(&tip);
+        let ok = Shell_NotifyIconW(NIM_ADD, &mut data) != 0;
+        ENABLED.store(ok, Ordering::SeqCst);
+        ok
+    }
+}
+
+/// Removes the icon before the process exits.
+pub fn remove() {
+    let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+    if hwnd == 0 || !ENABLED.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    unsafe {
+        let mut data = NotifyIconDataW {
+            cb_size: std::mem::size_of::<NotifyIconDataW>() as u32,
+            hwnd,
+            uid: 1,
+            flags: 0,
+            callback_message: 0,
+            icon: 0,
+            tip: [0; 128],
+            state: 0,
+            state_mask: 0,
+            info: [0; 256],
+            version: 0,
+            info_title: [0; 64],
+            info_flags: 0,
+            guid: [0; 16],
+            balloon_icon: 0,
+        };
+        Shell_NotifyIconW(NIM_DELETE, &mut data);
+    }
+}
+
+pub fn enabled() -> bool {
+    ENABLED.load(Ordering::SeqCst)
+}
+
+pub fn take_show() -> bool {
+    SHOW_REQ.swap(false, Ordering::SeqCst)
+}
+
+pub fn take_hide() -> bool {
+    HIDE_REQ.swap(false, Ordering::SeqCst)
+}
+
+pub fn take_quit() -> bool {
+    QUIT_REQ.swap(false, Ordering::SeqCst)
+}
+
+unsafe fn popup_menu(hwnd: isize) {
+    let show = wide("Show Remind");
+    let quit = wide("Quit");
+    let menu = CreatePopupMenu();
+    if menu == 0 {
+        return;
+    }
+    AppendMenuW(menu, MF_STRING, 1, show.as_ptr());
+    AppendMenuW(menu, MF_STRING, 2, quit.as_ptr());
+    let mut p = Point::default();
+    GetCursorPos(&mut p);
+    // Required so the menu closes when the user clicks elsewhere.
+    SetForegroundWindow(hwnd);
+    let cmd = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON,
+        p.x,
+        p.y,
+        0,
+        hwnd,
+        ptr::null(),
+    );
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+    match cmd {
+        1 => SHOW_REQ.store(true, Ordering::SeqCst),
+        2 => QUIT_REQ.store(true, Ordering::SeqCst),
+        _ => {}
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: isize, msg: u32, w: usize, l: isize) -> isize {
+    if msg == WM_CLOSE && ENABLED.load(Ordering::SeqCst) {
+        // Close hides to the tray instead of quitting.
+        HIDE_REQ.store(true, Ordering::SeqCst);
+        return 0;
+    }
+    if msg == TRAY_MSG {
+        match l as u32 {
+            WM_LBUTTONUP => SHOW_REQ.store(true, Ordering::SeqCst),
+            WM_RBUTTONUP | WM_CONTEXTMENU => popup_menu(hwnd),
+            _ => {}
+        }
+        return 0;
+    }
+    let prev = PREV_PROC.load(Ordering::SeqCst);
+    CallWindowProcW(prev, hwnd, msg, w, l)
+}

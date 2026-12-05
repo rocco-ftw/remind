@@ -1,51 +1,56 @@
 # Remind
 
-A local-first reminder app for Windows: a Rust reminder engine and CLI, plus a
-native desktop UI painted directly with `winit` + `tiny-skia` — no WebView, no
-HTML, no CSS runtime.
+A local-first reminder app for Windows, written entirely in Rust. One native
+binary painted with `winit` + `tiny-skia`, with text shaped by `cosmic-text` —
+no WebView, no HTML, no CSS.
+
+## Features
+
+- Dashboard with live counts, overview, and Upcoming / Today / Done / All
+  views; search, tag filters, and a compact card view.
+- Reminder dialog with 12-hour time stepper, custom calendar picker,
+  description, tags, repeat days, sound choice, and snooze preset.
+- Always-on-top notification popups with Snooze and Dismiss, plus reminder
+  sounds and a system-notification fallback.
+- System tray icon, close-to-tray, launch at login, and keyboard shortcuts
+  (`Ctrl+N`, `Ctrl+F`, `Ctrl+,`, `Esc`).
+- JSON store guarded by a file lock, with corruption recovery; warnings and
+  errors are written to a log file.
 
 ## Layout
 
-- `src/` — the `remind_core` library and the `remind` CLI/daemon: reminder
-  model, JSON store with locking, natural time parsing (`30m`,
-  `tomorrow 08:15`, `friday`, `2026-10-05 14:30`), repeats, snooze,
-  notifications, export/import, and Windows service helpers.
-- `app-native/` — the native GUI: dashboard with stats and search, tag
-  filters, reminder dialog with a custom calendar picker, always-on-top
-  notification popups, tray icon with close-to-tray, autostart, and keyboard
-  shortcuts. Text is shaped with `cosmic-text`, icons are drawn from SVG
-  paths, and the notification popup is a separate layered Win32 window.
+Everything lives in the `app-native` crate:
+
+- `src/main.rs` — app lifecycle, polling, notifications, tray, autostart, input
+- `src/ui.rs` — layout, hit-testing, painting, dialog and calendar
+- `src/{model,store,timeparse,config,notify,sound,daemon,util}.rs` — reminder
+  engine, persistence, time parsing, settings, and notifications
+- `src/{gfx,text,svg,icons,theme}.rs` — rendering primitives, fonts, and theme
+- `assets/` — fonts and logo
 
 ## Build
 
-Requires Rust with the MSVC toolchain. `app-native/build.ps1` locates Visual
-Studio and the local Windows SDK payloads; see the script for the expected
-SDK layout.
+Requires Rust with the MSVC toolchain. `build.ps1` locates Visual Studio and
+the local Windows SDK payloads; see the script for the expected SDK layout.
 
 ```powershell
-# CLI
-cargo build --release
-
-# Native GUI
 cd app-native
 .\build.ps1
 ```
 
+The output is `app-native\target\release\remind-native.exe`.
+
 ## Run
 
 ```powershell
-cargo run -- add "Stretch" --at "tomorrow 08:15" --tag health
-cargo run -- list
 .\app-native\target\release\remind-native.exe
 ```
 
+Pass `--minimized` to start hidden in the tray. Windows starts it that way when
+launch-at-login is enabled.
+
 ## Data
 
-Reminders live in `%APPDATA%\remind\data\reminders.json`. The CLI accepts
-`--data-file` to use another store. Both the CLI and the native GUI read and
-write the same file, guarded by a lock. The native GUI writes warnings and
-errors to `%APPDATA%\remind\data\remind.log`.
-
-`remind gui` looks for a `remind-gui` executable next to the CLI; that was the
-original Tauri shell and is not part of this repository. The native GUI ships
-as `remind-native.exe` instead and shares the same store.
+Reminders live in `%APPDATA%\remind\data\reminders.json`. The optional config
+file is loaded from the app's config directory, and diagnostics go to
+`%APPDATA%\remind\data\remind.log`.

@@ -1,4 +1,6 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
 
 use anyhow::{anyhow, Result};
 use notify_rust::{Notification, Timeout};
@@ -8,7 +10,8 @@ use crate::model::Reminder;
 pub trait Notifier: Send + Sync {
     fn notify(&self, title: &str, body: &str) -> Result<()>;
 
-    /// Rich entry point used by the daemon. Default: title = message, body = description.
+        /// Rich entry point used when a due reminder fires. Default: title = message,
+    /// body = description.
     fn fire(&self, r: &Reminder) -> Result<()> {
         self.notify(&r.message, &crate::daemon::truncate_body(&r.description))
     }
@@ -36,21 +39,13 @@ impl Notifier for SystemNotifier {
     }
 }
 
-/// Prints instead of notifying. Selected with REMIND_NOTIFIER=stdout.
-pub struct StdoutNotifier;
-
-impl Notifier for StdoutNotifier {
-    fn notify(&self, title: &str, body: &str) -> Result<()> {
-        println!("[{title}] {body}");
-        Ok(())
-    }
-}
-
+#[cfg(test)]
 #[derive(Default)]
 pub struct MockNotifier {
     pub sent: Mutex<Vec<String>>,
 }
 
+#[cfg(test)]
 impl Notifier for MockNotifier {
     fn notify(&self, _title: &str, body: &str) -> Result<()> {
         self.sent.lock().unwrap_or_else(|p| p.into_inner()).push(body.to_string());
@@ -61,7 +56,7 @@ impl Notifier for MockNotifier {
 /// Plays the reminder's sound before delegating to the real notifier.
 ///
 /// Wrapping the platform notifier keeps every firing path audible: the GUI
-/// popup, the system-notification fallback, and the CLI daemon.
+/// popup and the system-notification fallback.
 pub struct SoundNotifier {
     inner: Arc<dyn Notifier>,
 }
@@ -86,13 +81,5 @@ impl Notifier for SoundNotifier {
         log::info!("#{}: playing sound '{}'", r.id, r.sound);
         crate::sound::play(&r.sound);
         self.inner.fire(r)
-    }
-}
-
-pub fn make_notifier(timeout_secs: u32) -> Arc<dyn Notifier> {
-    if std::env::var("REMIND_NOTIFIER").map(|v| v == "stdout").unwrap_or(false) {
-        Arc::new(StdoutNotifier)
-    } else {
-        Arc::new(SystemNotifier { timeout_secs })
     }
 }

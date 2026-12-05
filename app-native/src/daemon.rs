@@ -1,7 +1,3 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::{Duration as StdDuration, Instant};
-
 use anyhow::Result;
 use chrono::{DateTime, Local};
 
@@ -44,36 +40,11 @@ pub fn tick(store: &Store, notifier: &dyn Notifier, now: DateTime<Local>) -> Res
     Ok(due.len())
 }
 
-pub fn run_daemon(
-    store: &Store,
-    notifier: &dyn Notifier,
-    poll: StdDuration,
-    stop: &AtomicBool,
-    once: bool,
-) -> Result<()> {
-    log::info!("daemon started, data file {}, poll {:?}", store.path.display(), poll);
-    while !stop.load(Ordering::SeqCst) {
-        match tick(store, notifier, Local::now()) {
-            Ok(n) => log::debug!("tick ok, {n} fired"),
-            Err(e) => log::error!("tick failed: {e:#}"),
-        }
-        if once {
-            break;
-        }
-        let start = Instant::now();
-        while start.elapsed() < poll && !stop.load(Ordering::SeqCst) {
-            thread::sleep(StdDuration::from_millis(200));
-        }
-    }
-    log::info!("daemon stopped");
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::notify::MockNotifier;
-    use chrono::Duration;
+    use chrono::{Duration, Local};
 
     #[test]
     fn fires_once_and_catches_up_repeats() {

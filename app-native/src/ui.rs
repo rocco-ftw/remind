@@ -14,7 +14,7 @@ use std::collections::HashSet;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Timelike};
 use cosmic_text::{Family, Weight};
-use remind_core::model::Reminder;
+use crate::model::Reminder;
 use tiny_skia::{Color, PathBuilder, Pixmap};
 
 use crate::gfx::{Canvas, R};

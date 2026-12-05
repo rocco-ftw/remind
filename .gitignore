@@ -1,14 +1,5 @@
 # Rust build output
-/target/
 /app-native/target/
-/app/src-tauri/target/
-
-# Node dependencies and frontend build output
-/app/node_modules/
-/app/dist/
-
-# Tauri generated capability schemas
-/app/src-tauri/gen/schemas/
 
 # Local databases and app state
 *.db

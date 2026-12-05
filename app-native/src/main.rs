@@ -6,14 +6,22 @@
 // A GUI app should never open a console window, in release or debug.
 #![windows_subsystem = "windows"]
 
+mod config;
+mod daemon;
 mod gfx;
 mod icons;
+mod model;
+mod notify;
+mod sound;
+mod store;
 mod svg;
 mod text;
 mod theme;
+mod timeparse;
 mod toast;
 mod tray;
 mod ui;
+mod util;
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -31,10 +39,10 @@ use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 use winit::raw_window_handle::HasWindowHandle;
 use winit::window::{CursorIcon, Icon, Window, WindowId, WindowLevel};
 
-use remind_core::config::Config;
-use remind_core::model::{NewReminder, Reminder};
-use remind_core::notify::{Notifier, SoundNotifier, SystemNotifier};
-use remind_core::store::Store;
+use crate::config::Config;
+use crate::model::{NewReminder, Reminder};
+use crate::notify::{Notifier, SoundNotifier, SystemNotifier};
+use crate::store::Store;
 
 use crate::gfx::Canvas;
 
@@ -146,13 +154,13 @@ impl FrameStats {
 
 impl App {
     fn new() -> App {
-        let store = remind_core::store::default_data_path()
+        let store = crate::store::default_data_path()
             .ok()
             .map(Store::new);
-        let cfg_path = remind_core::config::Config::resolve_path(None).ok();
+        let cfg_path = crate::config::Config::resolve_path(None).ok();
         let cfg = cfg_path
             .as_ref()
-            .and_then(|p| remind_core::config::Config::load(p).ok())
+            .and_then(|p| crate::config::Config::load(p).ok())
             .unwrap_or_default();
         let default_time = cfg
             .default_time_of_day()
@@ -462,7 +470,7 @@ impl App {
     /// Applies a change to the store, then re-reads it so the UI matches disk.
     fn mutate<F>(&mut self, f: F)
     where
-        F: FnOnce(&mut remind_core::model::Db, DateTime<Local>) -> anyhow::Result<()>,
+        F: FnOnce(&mut crate::model::Db, DateTime<Local>) -> anyhow::Result<()>,
     {
         let now = Local::now();
         let result = match &self.store {
@@ -483,7 +491,7 @@ impl App {
 
     fn snooze(&mut self, id: u64, when: &str) {
         let now = Local::now();
-        let Ok(due) = remind_core::timeparse::parse_due(when, now, self.default_time) else {
+        let Ok(due) = crate::timeparse::parse_due(when, now, self.default_time) else {
             return;
         };
         if due <= now {
@@ -524,7 +532,7 @@ impl App {
             return;
         }
         let Some(due) = d.first_due(now) else { return };
-        let message = match remind_core::model::validate_message(&d.title.text) {
+        let message = match crate::model::validate_message(&d.title.text) {
             Ok(m) => m,
             Err(e) => {
                 self.ui.notify(format!("{e:#}"));
@@ -541,7 +549,7 @@ impl App {
             Vec::new()
         };
         let repeat_secs = if d.repeat { None } else { d.kept };
-        let tags = remind_core::model::normalize_tags(vec![d.tags.text.clone()]);
+        let tags = crate::model::normalize_tags(vec![d.tags.text.clone()]);
         let sound = ui::SOUNDS[d.sound].0.to_string();
         let snooze_secs = ui::SNOOZES[d.snooze].0;
         let editing = d.editing;
@@ -691,7 +699,7 @@ impl App {
             self.ui.notify("no data directory");
             return;
         };
-        if let Err(e) = remind_core::util::open_path(&dir) {
+        if let Err(e) = crate::util::open_path(&dir) {
             self.ui.notify(format!("{e:#}"));
         }
     }
@@ -891,7 +899,7 @@ impl App {
                 self.ui.selected.clear();
                 self.ui.bulk_armed = false;
                 let now = Local::now();
-                let Ok(due) = remind_core::timeparse::parse_due("10m", now, self.default_time)
+                let Ok(due) = crate::timeparse::parse_due("10m", now, self.default_time)
                 else {
                     return;
                 };
@@ -944,7 +952,7 @@ impl App {
             }
             A::DlgPlay => {
                 if let Some(d) = &self.ui.dialog {
-                    remind_core::sound::play(ui::SOUNDS[d.sound].0);
+                    crate::sound::play(ui::SOUNDS[d.sound].0);
                 }
             }
             A::DlgHourUp => self.step_hour(1),
@@ -1050,7 +1058,7 @@ impl App {
                     match d.menu {
                         Some(0) => {
                             d.sound = i as usize;
-                            remind_core::sound::play(ui::SOUNDS[d.sound].0);
+                            crate::sound::play(ui::SOUNDS[d.sound].0);
                         }
                         Some(1) => d.snooze = i as usize,
                         _ => {}
@@ -1251,7 +1259,7 @@ impl ApplicationHandler for App {
             self.last_tick = start;
             let now = Local::now();
             if let Some(store) = &self.store {
-                match remind_core::daemon::tick(store, &*self.notifier, now) {
+                match crate::daemon::tick(store, &*self.notifier, now) {
                     Ok(n) if n > 0 => {
                         self.reload();
                         dirty = true;
@@ -1384,7 +1392,7 @@ fn window_icon() -> Option<Icon> {
 fn init_log() {
     let mut builder =
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"));
-    if let Ok(store_path) = remind_core::store::default_data_path() {
+    if let Ok(store_path) = crate::store::default_data_path() {
         if let Some(dir) = store_path.parent() {
             let _ = std::fs::create_dir_all(dir);
             if let Ok(file) = std::fs::OpenOptions::new()

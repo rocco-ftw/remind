@@ -1,5 +1,5 @@
 # Rust build output
-/app-native/target/
+/target/
 
 # Local databases and app state
 *.db

@@ -1,11 +1,10 @@
 <#
-  Builds the native (no-webview) Remind UI.
+  Builds Remind, the native (no-webview) app.
 
-  Same toolchain situation as app\build.ps1: MSVC comes from Visual Studio
-  2022, the Windows SDK headers/libs come from the NuGet payloads unpacked in
-  %LOCALAPPDATA%\sdk.
+  MSVC comes from Visual Studio 2022, the Windows SDK headers/libs from the
+  NuGet payloads unpacked in %LOCALAPPDATA%\sdk.
 
-  Usage (from app-native\):
+  Usage (from the repository root):
     .\build.ps1            # release build
     .\build.ps1 -Dev       # debug build
     .\build.ps1 -Run       # release build, then launch

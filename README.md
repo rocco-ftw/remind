@@ -19,7 +19,7 @@ no WebView, no HTML, no CSS.
 
 ## Layout
 
-Everything lives in the `app-native` crate:
+Everything lives in this crate:
 
 - `src/main.rs` — app lifecycle, polling, notifications, tray, autostart, input
 - `src/ui.rs` — layout, hit-testing, painting, dialog and calendar
@@ -34,16 +34,15 @@ Requires Rust with the MSVC toolchain. `build.ps1` locates Visual Studio and
 the local Windows SDK payloads; see the script for the expected SDK layout.
 
 ```powershell
-cd app-native
 .\build.ps1
 ```
 
-The output is `app-native\target\release\remind-native.exe`.
+The output is `target\release\remind-native.exe`.
 
 ## Run
 
 ```powershell
-.\app-native\target\release\remind-native.exe
+.\target\release\remind-native.exe
 ```
 
 Pass `--minimized` to start hidden in the tray. Windows starts it that way when

@@ -4,6 +4,13 @@ A local-first reminder app for Windows, written entirely in Rust. One native
 binary painted with `winit` + `tiny-skia`, with text shaped by `cosmic-text` —
 no WebView, no HTML, no CSS.
 
+<p align="center">
+  <img src="docs/dashboard-dark.png" width="780" alt="Remind dashboard in dark mode">
+</p>
+<p align="center">
+  <img src="docs/notification-dark.png" width="366" alt="Reminder popup with Snooze and Dismiss">
+</p>
+
 ## Features
 
 - Dashboard with live counts, overview, and Upcoming / Today / Done / All

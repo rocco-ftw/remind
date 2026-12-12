@@ -81,7 +81,6 @@ struct BitmapInfo {
 extern "system" {
     fn GetDC(hwnd: *mut c_void) -> *mut c_void;
     fn ReleaseDC(hwnd: *mut c_void, hdc: *mut c_void) -> i32;
-    fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
     fn GetWindowLongPtrW(hwnd: *mut c_void, index: i32) -> isize;
     fn SetWindowLongPtrW(hwnd: *mut c_void, index: i32, value: isize) -> isize;
     fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
@@ -259,8 +258,11 @@ impl Layer {
         }
     }
 
-    /// Uploads a premultiplied RGBA pixmap. Returns false on a Win32 failure.
-    pub fn present(&mut self, pixmap: &Pixmap) -> bool {
+    /// Uploads a premultiplied RGBA pixmap at `(x, y)` in screen pixels.
+    /// `UpdateLayeredWindow` also repositions the window, which lets the
+    /// slide-in/out animation move the whole card without touching winit's
+    /// window state. Returns false on a Win32 failure.
+    pub fn present_at(&mut self, pixmap: &Pixmap, x: i32, y: i32) -> bool {
         if pixmap.width() != self.w || pixmap.height() != self.h {
             if !self.resize(pixmap.width(), pixmap.height()) {
                 return false;
@@ -288,9 +290,7 @@ impl Layer {
             if screen.is_null() {
                 return false;
             }
-            let mut rect = Rect::default();
-            GetWindowRect(self.hwnd, &mut rect);
-            let dst_pos = Point { x: rect.left, y: rect.top };
+            let dst_pos = Point { x, y };
             let size = Size { cx: self.w as i32, cy: self.h as i32 };
             let src_pos = Point { x: 0, y: 0 };
             let blend = BlendFunction {

@@ -47,6 +47,11 @@ use crate::store::Store;
 use crate::gfx::Canvas;
 
 const POLL: Duration = Duration::from_secs(1);
+/// Popup entrance and exit, matching the webview's `toast-in` feel.
+const TOAST_IN: Duration = Duration::from_millis(240);
+const TOAST_OUT: Duration = Duration::from_millis(180);
+const TOAST_SLIDE_IN: f32 = 20.0;
+const TOAST_SLIDE_OUT: f32 = 16.0;
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_NAME: &str = "Remind";
 
@@ -80,6 +85,10 @@ struct ToastWin {
     /// 0 = Snooze, 1 = Dismiss.
     hover: Option<u8>,
     created: Instant,
+    /// Set when the popup starts fading out; it is removed after `TOAST_OUT`.
+    closing: Option<Instant>,
+    /// Resting screen position, in physical pixels.
+    base: (i32, i32),
     layer: toast::Layer,
     slot: usize,
 }
@@ -170,7 +179,11 @@ impl App {
             queue: toast_queue.clone(),
             fallback: SystemNotifier { timeout_secs: cfg.notification_timeout_secs },
         }));
-        let mut ui = ui::Ui::new(true);
+        let dark = match cfg.theme.as_str() {
+            "light" => false,
+            _ => true,
+        };
+        let mut ui = ui::Ui::new(dark);
         if let Some(s) = &store {
             if let Ok(list) = s.read(|db| Ok(db.reminders.clone())) {
                 ui.reminders = list;
@@ -196,6 +209,19 @@ impl App {
             frames: FrameStats::default(),
             toasts: Vec::new(),
             toast_queue,
+        }
+    }
+
+    /// The theme to paint. `system` asks winit, which reads the Windows
+    /// "app mode" preference; explicit settings win.
+    fn resolve_dark(&self, event_loop: &ActiveEventLoop) -> bool {
+        match self.cfg.theme.as_str() {
+            "light" => false,
+            "dark" => true,
+            _ => event_loop
+                .system_theme()
+                .map(|t| matches!(t, winit::window::Theme::Dark))
+                .unwrap_or(true),
         }
     }
 
@@ -255,7 +281,11 @@ impl App {
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_active(false)
             .with_visible(false)
-            .with_theme(Some(winit::window::Theme::Dark));
+            .with_theme(Some(if self.ui.theme.dark {
+                winit::window::Theme::Dark
+            } else {
+                winit::window::Theme::Light
+            }));
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Rc::new(w),
             Err(e) => {
@@ -278,9 +308,10 @@ impl App {
         );
         // Paint the first animation frame before showing, so the window never
         // flashes an opaque rectangle.
+        let slide = (TOAST_SLIDE_IN * scale).round() as i32;
         if let Some(mut canvas) = Canvas::new(size.width, size.height, scale) {
             self.ui.draw_toast_card(&mut canvas, &layout, None, 0.0, 8.0);
-            layer.present(&canvas.pixmap);
+            layer.present_at(&canvas.pixmap, x + slide, y);
         }
         // Not `window.set_visible`: winit re-applies its window style on show,
         // which clears WS_EX_LAYERED and leaves an opaque black rectangle.
@@ -292,6 +323,8 @@ impl App {
             layout,
             hover: None,
             created: Instant::now(),
+            closing: None,
+            base: (x, y),
             layer,
             slot,
         });
@@ -302,24 +335,40 @@ impl App {
         let size = self.toasts[i].window.inner_size();
         let scale = self.toasts[i].window.scale_factor() as f32;
         let Some(mut canvas) = Canvas::new(size.width, size.height, scale) else { return };
-        let (layout, hover, created) = {
+        let (layout, hover, created, closing, base) = {
             let t = &self.toasts[i];
-            (t.layout.clone(), t.hover, t.created)
+            (t.layout.clone(), t.hover, t.created, t.closing, t.base)
         };
-        let p = (created.elapsed().as_secs_f32() / 0.24).clamp(0.0, 1.0);
-        let e = ease_out(p);
+        // Entrance: the whole window eases in from the right while the card
+        // fades in and rises. Exit: it eases back out to the right.
+        let (alpha, dy, dx) = if let Some(at) = closing {
+            let p = (at.elapsed().as_secs_f32() / TOAST_OUT.as_secs_f32()).clamp(0.0, 1.0);
+            let e = ease_out(p);
+            (1.0 - e, 0.0, TOAST_SLIDE_OUT * scale * e)
+        } else {
+            let p = (created.elapsed().as_secs_f32() / TOAST_IN.as_secs_f32()).clamp(0.0, 1.0);
+            let e = ease_out(p);
+            (e, 8.0 * (1.0 - e), TOAST_SLIDE_IN * scale * (1.0 - e))
+        };
         self.ui
-            .draw_toast_card(&mut canvas, &layout, hover, e, 8.0 * (1.0 - e));
-        self.toasts[i].layer.present(&canvas.pixmap);
+            .draw_toast_card(&mut canvas, &layout, hover, alpha, dy);
+        self.toasts[i]
+            .layer
+            .present_at(&canvas.pixmap, base.0 + dx.round() as i32, base.1);
     }
 
     fn toast_event(&mut self, id: WindowId, event: WindowEvent) {
         let Some(i) = self.toasts.iter().position(|t| t.window.id() == id) else { return };
+        if matches!(event, WindowEvent::RedrawRequested) {
+            self.render_toast(id);
+            return;
+        }
+        // Once a popup is fading out, ignore clicks and keys but keep painting.
+        if self.toasts[i].closing.is_some() {
+            return;
+        }
         match event {
-            WindowEvent::CloseRequested => {
-                self.toasts.remove(i);
-            }
-            WindowEvent::RedrawRequested => self.render_toast(id),
+            WindowEvent::CloseRequested => self.begin_toast_close(i),
             WindowEvent::CursorMoved { position, .. } => {
                 let scale = self.toasts[i].window.scale_factor() as f32;
                 let (x, y) = (position.x as f32 / scale, position.y as f32 / scale);
@@ -351,20 +400,31 @@ impl App {
                 ..
             } => match self.toasts[i].hover {
                 Some(0) => self.snooze_toast(i),
-                Some(1) => {
-                    self.toasts.remove(i);
-                }
+                Some(1) => self.begin_toast_close(i),
                 _ => {}
             },
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed
                     && matches!(event.logical_key, WinitKey::Named(NamedKey::Escape))
                 {
-                    self.toasts.remove(i);
+                    self.begin_toast_close(i);
                 }
             }
             _ => {}
         }
+    }
+
+    /// Starts the fade/slide-out; `about_to_wait` removes the window once the
+    /// animation has played. The reminder itself is updated by the caller.
+    fn begin_toast_close(&mut self, i: usize) {
+        let t = &mut self.toasts[i];
+        if t.closing.is_some() {
+            return;
+        }
+        t.closing = Some(Instant::now());
+        t.hover = None;
+        t.window.set_cursor(CursorIcon::Default);
+        t.window.request_redraw();
     }
 
     /// `toast_snooze` from the webview build: repeating reminders fork a new
@@ -390,7 +450,7 @@ impl App {
             }
             Ok(())
         });
-        self.toasts.remove(i);
+        self.begin_toast_close(i);
     }
 
     fn logical_size(&self) -> (f32, f32) {
@@ -1088,13 +1148,23 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
+        let dark = self.resolve_dark(event_loop);
+        self.ui.set_dark(dark);
         let start_minimized = std::env::args().any(|a| a == "--minimized");
-        let attrs = Window::default_attributes()
+        let mut attrs = Window::default_attributes()
             .with_title("Remind")
             .with_inner_size(LogicalSize::new(980.0, 660.0))
             .with_min_inner_size(LogicalSize::new(720.0, 480.0))
-            .with_visible(!start_minimized)
-            .with_theme(Some(winit::window::Theme::Dark));
+            .with_visible(!start_minimized);
+        // `system` leaves the preference unset so winit delivers ThemeChanged;
+        // an explicit config value forces the native frame either way.
+        if self.cfg.theme != "system" {
+            attrs = attrs.with_theme(Some(if dark {
+                winit::window::Theme::Dark
+            } else {
+                winit::window::Theme::Light
+            }));
+        }
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Rc::new(w),
             Err(e) => {
@@ -1185,6 +1255,18 @@ impl ApplicationHandler for App {
                 let shift = self.mods.shift_key();
                 self.key(key, shift);
             }
+            WindowEvent::ThemeChanged(theme) => {
+                // Only delivered while the window preference is unset, i.e.
+                // `theme = "system"`.
+                let dark = matches!(theme, winit::window::Theme::Dark);
+                if self.cfg.theme == "system" && dark != self.ui.theme.dark {
+                    self.ui.set_dark(dark);
+                    for t in &self.toasts {
+                        t.window.request_redraw();
+                    }
+                    self.redraw();
+                }
+            }
             _ => {}
         }
     }
@@ -1273,17 +1355,24 @@ impl ApplicationHandler for App {
         // The notifier only queues: windows are created here, on the loop.
         self.drain_toasts(event_loop);
 
+        let intro_active = |t: &ToastWin| {
+            t.closing.is_none() && t.created.elapsed() < TOAST_IN + Duration::from_millis(20)
+        };
+        let outro_active =
+            |t: &ToastWin| t.closing.is_some_and(|c| c.elapsed() < TOAST_OUT);
         let animating = self
             .toasts
             .iter()
-            .any(|t| t.created.elapsed() < Duration::from_millis(260));
+            .any(|t| intro_active(t) || outro_active(t));
         if animating {
             for t in &self.toasts {
-                if t.created.elapsed() < Duration::from_millis(260) {
+                if intro_active(t) || outro_active(t) {
                     t.window.request_redraw();
                 }
             }
         }
+        self.toasts
+            .retain(|t| t.closing.map_or(true, |c| c.elapsed() < TOAST_OUT));
 
         let editing = self.ui.editing();
         let blink_due = editing && self.ui.caret_needs_paint();

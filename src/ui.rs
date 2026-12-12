@@ -1155,6 +1155,18 @@ fn over(fg: Color, bg: Color) -> Color {
     )
 }
 
+/// Component-wise mix of two opaque colors.
+fn lerp_color(a: Color, b: Color, k: f32) -> Color {
+    let k = k.clamp(0.0, 1.0);
+    let mix = |x: f32, y: f32| x + (y - x) * k;
+    Color::from_rgba8(
+        (mix(a.red(), b.red()) * 255.0).round() as u8,
+        (mix(a.green(), b.green()) * 255.0).round() as u8,
+        (mix(a.blue(), b.blue()) * 255.0).round() as u8,
+        255,
+    )
+}
+
 fn panel_color(t: &Theme, y: f32, y0: f32, y1: f32) -> Color {
     let k = if y1 > y0 { ((y - y0) / (y1 - y0)).clamp(0.0, 1.0) } else { 0.0 };
     let mix = |a: f32, b: f32| a + (b - a) * k;
@@ -1193,7 +1205,7 @@ fn panel(c: &mut Canvas, t: &Theme, r: R, radius: f32) {
     c.fill(R::new(sr.x + rad, sr.bottom() - 1.0, sr.w - 2.0 * rad, 1.0), bottom);
     c.fill(
         R::new(sr.x + rad, sr.y + 1.0, sr.w - 2.0 * rad, 1.0),
-        rgba(255, 255, 255, 0.045),
+        t.wash(0.045),
     );
 }
 
@@ -1294,8 +1306,14 @@ impl Ui {
     }
 
     pub fn set_dark(&mut self, dark: bool) {
+        if dark == self.theme.dark {
+            return;
+        }
         self.theme = if dark { Theme::dark() } else { Theme::light() };
+        // Both caches are baked with theme colors and keyed only by geometry.
         self.chrome = None;
+        self.dialog_bg = None;
+        self.dialog_bg_panel = None;
     }
 
     // ---------------------------------------------------------- caret blink
@@ -2811,7 +2829,7 @@ impl Ui {
             c,
             l.search,
             12.0,
-            rgba(255, 255, 255, 0.02),
+            t.wash(0.02),
             if self.search_focus || search_hot {
                 t.line_strong
             } else {
@@ -2878,8 +2896,8 @@ impl Ui {
                 c,
                 r,
                 12.0,
-                rgba(255, 255, 255, if hovered { 0.06 } else { 0.02 }),
-                if hovered { rgba(255, 255, 255, 0.22) } else { t.line_strong },
+                t.wash(if hovered { 0.06 } else { 0.02 }),
+                if hovered { t.wash(0.22) } else { t.line_strong },
             );
         }
 
@@ -2912,7 +2930,7 @@ impl Ui {
             (
                 t.ink,
                 if hovered {
-                    rgba(255, 255, 255, 0.22)
+                    t.wash(0.22)
                 } else {
                     t.line_strong
                 },
@@ -2922,10 +2940,10 @@ impl Ui {
             if danger {
                 t.red_bg
             } else {
-                rgba(255, 255, 255, 0.06)
+                t.wash(0.06)
             }
         } else {
-            rgba(255, 255, 255, 0.02)
+            t.wash(0.02)
         };
         boxed(c, r, 9.0, bg, border);
         let style = sans_control(12.5, Weight::MEDIUM, fg).line_height(1.5);
@@ -2980,7 +2998,7 @@ impl Ui {
                     r.x + 17.0 + 34.0 + 14.0,
                 )
             };
-            let ibg = if *red { t.red_bg } else { rgba(255, 255, 255, 0.035) };
+            let ibg = if *red { t.red_bg } else { t.wash(0.035) };
             let iborder = if *red { rgba(255, 120, 125, 0.25) } else { t.line };
             boxed(c, ic, if compact { 8.0 } else { 10.0 }, ibg, iborder);
             let isz = if compact { 13.0 } else { 15.0 };
@@ -3038,7 +3056,7 @@ impl Ui {
         let items: [(&str, usize, Color); 3] = [
             ("Upcoming", s.upcoming, t.brand),
             ("Overdue", s.overdue, t.red),
-            ("Done", s.done, rgba(255, 255, 255, 0.17)),
+            ("Done", s.done, t.wash(0.17)),
         ];
         let lstyle = sans(12.0, Weight::NORMAL, t.muted).line_height(1.5);
         let bstyle = sans(12.0, Weight::MEDIUM, t.ink).line_height(1.5);
@@ -3068,7 +3086,7 @@ impl Ui {
         }
 
         let bar = R::new(qx, qy + 19.5 + 12.0, l.queue.w - 38.0, 6.0);
-        c.fill_rr(bar, 3.0, rgba(255, 255, 255, 0.06));
+        c.fill_rr(bar, 3.0, t.wash(0.06));
         // `.bar i` has no flex sizing, so the three pills shrink proportionally
         // when the 2px gaps push the total past the track.
         let mut widths = [
@@ -3097,7 +3115,7 @@ impl Ui {
                     c.fill_rr(
                         R::new(bx, bar.y, *w, bar.h),
                         3.0,
-                        if i == 1 { t.red } else { rgba(255, 255, 255, 0.17) },
+                        if i == 1 { t.red } else { t.wash(0.17) },
                     );
                 }
             }
@@ -3105,15 +3123,15 @@ impl Ui {
         }
 
         // --------------------------------------------------------------- tabs
-        boxed(c, l.seg, 12.0, rgba(255, 255, 255, 0.02), t.line);
+        boxed(c, l.seg, 12.0, t.wash(0.02), t.line);
         for (tab, r) in &l.tab_rects {
             let on = self.tab == *tab;
             let sr = snapped(*r, c.scale);
             if on {
-                c.fill_rr(sr, 9.0, rgba(255, 255, 255, 0.085));
+                c.fill_rr(sr, 9.0, t.wash(0.085));
                 c.fill(
                     R::new(sr.x + 9.0, sr.y, sr.w - 18.0, 1.0),
-                    rgba(255, 255, 255, 0.08),
+                    t.wash(0.08),
                 );
             }
             let color = if on { t.ink } else { t.muted };
@@ -3159,7 +3177,7 @@ impl Ui {
         self.text.draw(c, l.fold.x + 21.0, l.fold.y, fold_label, &fold_style);
 
         if let Some(bar) = l.bulk {
-            boxed(c, bar, 12.0, rgba(255, 255, 255, 0.035), t.line);
+            boxed(c, bar, 12.0, t.wash(0.035), t.line);
             let label = format!("{} selected", self.selected.len());
             let lstyle = sans(13.0, Weight::NORMAL, t.ink).line_height(1.5);
             self.text
@@ -3269,7 +3287,8 @@ impl Ui {
         let rad = snap(16.0, scale);
 
         if card.selected {
-            c.fill_rr_vgrad(sr, rad, rgb(0x16161a), rgb(0x0a0a0c));
+            let (top, bottom) = t.card_select();
+            c.fill_rr_vgrad(sr, rad, top, bottom);
         } else {
             c.fill_rr_vgrad(sr, rad, t.panel_top, t.panel_bottom);
         }
@@ -3277,7 +3296,7 @@ impl Ui {
         // of the panel gradient (verified pixel-for-pixel against the Tauri
         // build), so lay those two rows down before the ring blends over them.
         let (g_top, g_bottom) = if card.selected {
-            (rgb(0x16161a), rgb(0x0a0a0c))
+            t.card_select()
         } else {
             (t.panel_top, t.panel_bottom)
         };
@@ -3290,17 +3309,17 @@ impl Ui {
         // `.card:hover` < `.card.selected` < `.card.overdue` in the cascade.
         let mut border = t.line;
         if hovered {
-            border = rgba(255, 255, 255, 0.14);
+            border = t.wash(0.14);
         }
         if card.selected {
-            border = rgba(255, 255, 255, 0.28);
+            border = t.wash(0.28);
         }
         if card.overdue {
             border = rgba(255, 120, 125, 0.22);
         }
         c.fill(
             R::new(sr.x + rad, sr.y + 1.0, sr.w - 2.0 * rad, 1.0),
-            rgba(255, 255, 255, 0.04),
+            t.wash(0.04),
         );
         c.fill_ring_rr(sr, rad, sr.inset(1.0), (rad - 1.0).max(0.0), border);
 
@@ -3322,8 +3341,8 @@ impl Ui {
                 c,
                 card.check,
                 5.0,
-                rgba(255, 255, 255, 0.03),
-                rgba(255, 255, 255, 0.24),
+                t.wash(0.03),
+                t.wash(0.24),
             );
         }
 
@@ -3346,12 +3365,16 @@ impl Ui {
             match chip.kind {
                 ChipKind::Pill => {
                     let (bg, line, fg) = match card.status {
-                        Status::Done => (rgba(255, 255, 255, 0.03), t.line, t.muted),
+                        Status::Done => (t.wash(0.03), t.line, t.muted),
                         Status::Overdue => {
                             (t.red_bg, rgba(255, 143, 147, 0.24), t.red)
                         }
                         Status::Upcoming => {
-                            (rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.1), rgb(0xd2d4d5))
+                            (
+                                t.wash(0.045),
+                                t.wash(0.1),
+                                if t.dark { rgb(0xd2d4d5) } else { t.ink },
+                            )
                         }
                     };
                     c.fill_rr(cr, cr.h / 2.0, bg);
@@ -3366,7 +3389,7 @@ impl Ui {
                     let (bg, line, fg) = if chip.hot {
                         (t.brand_bg, t.brand_line, t.blue)
                     } else {
-                        (rgba(255, 255, 255, 0.025), t.line, t.muted)
+                        (t.wash(0.025), t.line, t.muted)
                     };
                     c.fill_rr(cr, 8.0, bg);
                     c.fill_ring_rr(cr, 8.0, cr.inset(1.0), 7.0, line);
@@ -3400,7 +3423,7 @@ impl Ui {
             c.fill_rr(nr, nrad, t.line);
             if let Some(mask) = c.rr_mask(nr.inset(1.0), (nrad - 1.0).max(0.0)) {
                 for cell in &card.cells {
-                    c.fill_rr_masked(*cell, 0.0, rgba(255, 255, 255, 0.018), &mask);
+                    c.fill_rr_masked(*cell, 0.0, t.wash(0.018), &mask);
                 }
             }
             let label = TextStyle::new(Family::Name(SANS_NAME), 9.5, t.faint)
@@ -3431,7 +3454,7 @@ impl Ui {
         if let Some(inner) = card.inner {
             let ir = snapped(inner, scale);
             let irad = snap(12.0, scale);
-            c.fill_rr(ir, irad, rgba(255, 255, 255, 0.018));
+            c.fill_rr(ir, irad, t.wash(0.018));
             c.fill_ring_rr(ir, irad, ir.inset(1.0), (irad - 1.0).max(0.0), t.line);
             if let Some(d) = card.desc_rect {
                 let style = body(
@@ -3449,7 +3472,7 @@ impl Ui {
         // Footer mini buttons.
         for (mini, r) in &card.minis {
             let br = snapped(*r, scale);
-            c.fill_rr(br, 8.0, rgba(255, 255, 255, 0.025));
+            c.fill_rr(br, 8.0, t.wash(0.025));
             c.fill_ring_rr(br, 8.0, br.inset(1.0), 7.0, t.line);
             let label = match mini {
                 Mini::Plus10m => "+10m",
@@ -3469,7 +3492,7 @@ impl Ui {
                 ar,
                 arad,
                 &[
-                    (0.0, rgba(16, 16, 19, 0.0)),
+                    (0.0, Color::TRANSPARENT),
                     (fade_at, t.surface_fade),
                     (1.0, t.surface_fade),
                 ],
@@ -3616,7 +3639,7 @@ impl Ui {
             );
         }
         let sr = snapped(r, c.scale);
-        c.fill_rr(sr, 10.0, rgba(255, 255, 255, if focused { 0.04 } else { 0.024 }));
+        c.fill_rr(sr, 10.0, t.wash(if focused { 0.04 } else { 0.024 }));
         c.fill_ring_rr(
             sr,
             10.0,
@@ -3646,6 +3669,7 @@ impl Ui {
     /// `textarea.field`: 10px block padding, 21px lines.
     /// Chrome's built-in date picker indicator, ink at `right - 28.4`.
     fn date_indicator(&mut self, c: &mut Canvas, field: R) {
+        let t = self.theme;
         let x = (field.right() - 28.4).round();
         let y = field.y + 12.0;
         for (row, alphas) in DATE_PICKER.iter().enumerate() {
@@ -3653,7 +3677,7 @@ impl Ui {
                 if *a > 0 {
                     c.fill(
                         R::new(x + col as f32, y + row as f32, 1.0, 1.0),
-                        rgba(255, 255, 255, *a as f32 / 255.0),
+                        t.wash(*a as f32 / 255.0),
                     );
                 }
             }
@@ -3671,7 +3695,7 @@ impl Ui {
         let t = self.theme;
         c.drop_shadow(cal.panel, 0.0, 14.0, 34.0, -14.0, rgba(0, 0, 0, 0.9));
         let ps = snapped(cal.panel, c.scale);
-        c.fill_rr(ps, 12.0, rgb(0x101012));
+        c.fill_rr(ps, 12.0, t.popover());
         c.fill_ring_rr(ps, 12.0, ps.inset(1.0), 11.0, t.line_strong);
 
         let title = sans_control(13.5, Weight::MEDIUM, t.ink);
@@ -3791,7 +3815,7 @@ impl Ui {
             );
         }
         let sr = snapped(r, c.scale);
-        c.fill_rr(sr, 10.0, rgba(255, 255, 255, if focused { 0.04 } else { 0.024 }));
+        c.fill_rr(sr, 10.0, t.wash(if focused { 0.04 } else { 0.024 }));
         c.fill_ring_rr(
             sr,
             10.0,
@@ -3833,14 +3857,14 @@ impl Ui {
         c.fill_rr(
             sr,
             5.0,
-            if checked { t.brand } else { rgba(255, 255, 255, 0.03) },
+            if checked { t.brand } else { t.wash(0.03) },
         );
         c.fill_ring_rr(
             sr,
             5.0,
             sr.inset(1.0),
             4.0,
-            if checked { t.brand } else { rgba(255, 255, 255, 0.24) },
+            if checked { t.brand } else { t.wash(0.24) },
         );
         if checked {
             // `border-left/bottom` 1.6px on a 7x4 box rotated -45deg.
@@ -3862,8 +3886,8 @@ impl Ui {
             c,
             r,
             12.0,
-            rgba(255, 255, 255, if hovered { 0.06 } else { 0.02 }),
-            if hovered { rgba(255, 255, 255, 0.22) } else { t.line_strong },
+            t.wash(if hovered { 0.06 } else { 0.02 }),
+            if hovered { t.wash(0.22) } else { t.line_strong },
         );
         let style = sans_control(13.5, Weight::MEDIUM, t.ink);
         let m = self.text.measure(label, &style, c.scale);
@@ -3934,15 +3958,12 @@ impl Ui {
             c.pixmap.data_mut().copy_from_slice(bg.data());
         }
 
-        // Panel: #131316 -> #08080a gradient, 1px border, inset line.
+        // Panel gradient, 1px border, inset line.
         let sr = snapped(dl.panel, c.scale);
         let rad = snap(20.0, c.scale);
-        c.fill_rr_vgrad(sr, rad, rgb(0x131316), rgb(0x08080a));
-        let grad = |k: f32| {
-            let k = k.clamp(0.0, 1.0);
-            let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k).round() as u8;
-            Color::from_rgba8(mix(0x13, 0x08), mix(0x13, 0x08), mix(0x16, 0x0a), 255)
-        };
+        let (dlg_top, dlg_bot) = t.dialog_grad();
+        c.fill_rr_vgrad(sr, rad, dlg_top, dlg_bot);
+        let grad = |k: f32| lerp_color(dlg_top, dlg_bot, k);
         // Chrome composites the horizontal border rows against the mirrored
         // end of the gradient (background-origin is the padding box), so the
         // rows are painted after the ring instead of under it.
@@ -3957,7 +3978,7 @@ impl Ui {
         );
         c.fill(
             R::new(sr.x + rad, sr.y + 1.0, sr.w - 2.0 * rad, 1.0),
-            rgba(255, 255, 255, 0.05),
+            t.inset_highlight(),
         );
 
         // The scrollport is the padding box (panel inset by its 1px border).
@@ -4043,7 +4064,7 @@ impl Ui {
         for i in 0..3 {
             let r = dl.digit[i];
             let sr2 = snapped(r, c.scale);
-            c.fill_rr(sr2, 12.0, rgba(255, 255, 255, 0.03));
+            c.fill_rr(sr2, 12.0, t.wash(0.03));
             c.fill_ring_rr(sr2, 12.0, sr2.inset(1.0), 11.0, t.line);
             let top = r.y + 1.0 + (58.0 - 42.0) / 2.0;
             if i == 2 {
@@ -4117,7 +4138,7 @@ impl Ui {
                 for step in 0..5 {
                     let x = (cx - 4.0 * k as f32 - step as f32).round();
                     let y = (cy - step as f32).round();
-                    c.fill(R::new(x, y, 1.0, 1.0), rgba(255, 255, 255, 0.16));
+                    c.fill(R::new(x, y, 1.0, 1.0), t.wash(0.16));
                 }
             }
         }
@@ -4181,7 +4202,7 @@ impl Ui {
             c.fill_rr(
                 sr2,
                 10.0,
-                if on { t.btn_bg } else { rgba(255, 255, 255, 0.02) },
+                if on { t.btn_bg } else { t.wash(0.02) },
             );
             c.fill_ring_rr(
                 sr2,
@@ -4275,7 +4296,7 @@ impl Ui {
         if let Some((menu, items)) = &dl.menu {
             c.drop_shadow(*menu, 0.0, 14.0, 34.0, -14.0, rgba(0, 0, 0, 0.9));
             let ms = snapped(*menu, c.scale);
-            c.fill_rr(ms, 10.0, rgb(0x101012));
+            c.fill_rr(ms, 10.0, t.popover());
             c.fill_ring_rr(ms, 10.0, ms.inset(1.0), 9.0, t.line_strong);
             for (i, r) in items.iter().enumerate() {
                 let hovered = self.hover == Some(Action::DlgMenu(i as u8));
@@ -4315,13 +4336,13 @@ impl Ui {
     fn select_box(&mut self, c: &mut Canvas, r: R, label: &str, hovered: bool) {
         let t = self.theme;
         let sr = snapped(r, c.scale);
-        c.fill_rr(sr, 10.0, rgba(255, 255, 255, 0.024));
+        c.fill_rr(sr, 10.0, t.wash(0.024));
         c.fill_ring_rr(
             sr,
             10.0,
             sr.inset(1.0),
             9.0,
-            if hovered { rgba(255, 255, 255, 0.14) } else { t.line },
+            if hovered { t.wash(0.14) } else { t.line },
         );
         let style = sans_control(14.0, Weight::NORMAL, t.faint).line_height(1.5);
         self.text.draw(c, r.x + 13.0, r.y + (38.0 - 21.0) / 2.0, label, &style);
@@ -4360,16 +4381,16 @@ impl Ui {
         let t = self.theme;
         c.drop_shadow(card, 0.0, 24.0, 50.0, -24.0, rgba(0, 0, 0, 0.95));
         let sr = snapped(card, c.scale);
-        c.fill_rr_vgrad(
-            sr,
-            14.0,
-            rgba(28, 28, 31, 0.96),
-            rgba(12, 12, 14, 0.97),
-        );
+        let (banner_top, banner_bottom) = t.toast_banner();
+        c.fill_rr_vgrad(sr, 14.0, banner_top, banner_bottom);
         c.fill_ring_rr(sr, 14.0, sr.inset(1.0), 13.0, t.line_strong);
         c.fill(
             R::new(sr.x + 14.0, sr.y + 1.0, sr.w - 28.0, 1.0),
-            rgba(255, 255, 255, 0.08),
+            if t.dark {
+                rgba(255, 255, 255, 0.08)
+            } else {
+                rgba(255, 255, 255, 0.9)
+            },
         );
         let style = sans(13.0, Weight::NORMAL, t.ink).line_height(1.5).ellipsis(true).max_width(dismiss.x - 16.0 - (card.x + 14.0));
         self.text.draw(c, card.x + 14.0, card.y + 12.0, &text, &style);
@@ -4478,11 +4499,16 @@ impl Ui {
         c.drop_shadow(card, 0.0, 24.0, 50.0, -22.0, rgba(0, 0, 0, 0.9));
         let sr = snapped(card, c.scale);
         let rad = snap(16.0, c.scale);
-        c.fill_rr_vgrad(sr, rad, rgba(24, 24, 27, 0.97), rgba(10, 10, 12, 0.98));
+        let (toast_top, toast_bottom) = t.toast_grad();
+        c.fill_rr_vgrad(sr, rad, toast_top, toast_bottom);
         c.fill_ring_rr(sr, rad, sr.inset(1.0), (rad - 1.0).max(0.0), t.line_strong);
         c.fill(
             R::new(sr.x + 16.0, sr.y + 1.0, sr.w - 32.0, 1.0),
-            rgba(255, 255, 255, 0.07),
+            if t.dark {
+                rgba(255, 255, 255, 0.07)
+            } else {
+                rgba(255, 255, 255, 0.9)
+            },
         );
 
         // Header.
@@ -4578,8 +4604,8 @@ impl Ui {
                 c,
                 r,
                 10.0,
-                rgba(255, 255, 255, if hovered { 0.06 } else { 0.02 }),
-                if hovered { rgba(255, 255, 255, 0.22) } else { t.line_strong },
+                t.wash(if hovered { 0.06 } else { 0.02 }),
+                if hovered { t.wash(0.22) } else { t.line_strong },
             );
         }
         let fg = if primary { Color::WHITE } else { t.ink };
@@ -4621,11 +4647,12 @@ impl Ui {
     }
 
     fn scrollbar(&mut self, c: &mut Canvas, r: R) {
+        let t = self.theme;
         let s = c.scale;
         let outer = snapped(r, s);
         let inner = R::new(outer.x + 3.0, outer.y + 3.0, outer.w - 6.0, outer.h - 6.0);
-        c.fill_rr(inner, 3.0, rgba(255, 255, 255, 0.12));
-        c.fill_ring_rr(outer, 6.0, inner, 3.0, Color::BLACK);
+        c.fill_rr(inner, 3.0, t.wash(0.12));
+        c.fill_ring_rr(outer, 6.0, inner, 3.0, t.bg);
     }
 
     fn draw_scrollbar(&mut self, c: &mut Canvas, l: &Layout) {
@@ -4671,9 +4698,22 @@ impl Ui {
     }
 }
 
-/// The three stacked radial gradients of `--ray`, as premultiplied light plus
-/// the total alpha, so the caller can composite it over any background.
-fn ray_at(lx: f32, ly: f32, main_w: f32) -> ([f32; 3], f32) {
+/// The `--ray` radial gradients, as premultiplied light plus the total alpha,
+/// so the caller can composite them over any background. The light theme uses
+/// a single, much softer black wash instead of the blue stack.
+fn ray_at(lx: f32, ly: f32, main_w: f32, dark: bool) -> ([f32; 3], f32) {
+    if !dark {
+        const RAY_H: f32 = 520.0;
+        if ly >= RAY_H * 0.7 || main_w <= 0.0 {
+            return ([0.0, 0.0, 0.0], 0.0);
+        }
+        // radial-gradient(60% 42% at 50% 0%, rgba(0,0,0,.035), transparent 70%)
+        let dx = (lx - 0.5 * main_w) / (0.6 * main_w);
+        let dy = ly / (0.42 * RAY_H);
+        let d = (dx * dx + dy * dy).sqrt();
+        let a = (1.0 - d / 0.70).clamp(0.0, 1.0) * 0.035;
+        return ([0.0, 0.0, 0.0], a);
+    }
     const RAY_H: f32 = 520.0;
     if ly >= RAY_H || main_w <= 0.0 {
         return ([0.0, 0.0, 0.0], 0.0);
@@ -4735,7 +4775,7 @@ fn paint_chrome(pixmap: &mut Pixmap, w: u32, h: u32, scale: f32, t: &Theme, stac
                 } else {
                     // `.main::before` starts at the bar's bottom edge.
                     let lx = (px as f32 + 0.5) / scale;
-                    let (ray, a) = ray_at(lx, ly - STACK_TOP, main_w);
+                    let (ray, a) = ray_at(lx, ly - STACK_TOP, main_w, t.dark);
                     let keep = 1.0 - a;
                     r = ray[0] + r * keep;
                     g = ray[1] + g * keep;
@@ -4749,7 +4789,7 @@ fn paint_chrome(pixmap: &mut Pixmap, w: u32, h: u32, scale: f32, t: &Theme, stac
                 b = fg * a + b * (1.0 - a);
             } else {
                 let lx = (px as f32 + 0.5) / scale - SIDEBAR;
-                let (ray, a) = ray_at(lx, ly, main_w);
+                let (ray, a) = ray_at(lx, ly, main_w, t.dark);
                 let keep = 1.0 - a;
                 r = ray[0] + r * keep;
                 g = ray[1] + g * keep;

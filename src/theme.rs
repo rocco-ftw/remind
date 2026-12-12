@@ -146,4 +146,67 @@ impl Theme {
     pub fn primary_border(&self) -> Color {
         rgba(130, 180, 255, 0.45)
     }
+
+    /// The stylesheet's translucent white overlays. In light mode the same
+    /// alphas become black so hover, pressed and filled states stay visible.
+    pub fn wash(&self, a: f32) -> Color {
+        if self.dark {
+            rgba(255, 255, 255, a)
+        } else {
+            rgba(0, 0, 0, a)
+        }
+    }
+
+    /// Opaque floating surface (date picker, dropdown menu).
+    pub fn popover(&self) -> Color {
+        if self.dark { rgb(0x101012) } else { self.panel_top }
+    }
+
+    /// `.card.selected` gradient. The reference hardcodes dark stops; in light
+    /// mode use a raised panel so the selected row is still legible.
+    pub fn card_select(&self) -> (Color, Color) {
+        if self.dark {
+            (rgb(0x16161a), rgb(0x0a0a0c))
+        } else {
+            (rgb(0xf1f1f3), rgb(0xe8e8eb))
+        }
+    }
+
+    /// Dialog panel gradient. The reference hardcodes `#131316 -> #08080a`
+    /// even in light mode, which makes dark ink unreadable; follow the panel
+    /// tokens there instead.
+    pub fn dialog_grad(&self) -> (Color, Color) {
+        if self.dark {
+            (rgb(0x131316), rgb(0x08080a))
+        } else {
+            (self.panel_top, self.panel_bottom)
+        }
+    }
+
+    /// Popup notification card gradient.
+    pub fn toast_grad(&self) -> (Color, Color) {
+        if self.dark {
+            (rgba(24, 24, 27, 0.97), rgba(10, 10, 12, 0.98))
+        } else {
+            (rgba(255, 255, 255, 0.985), rgba(246, 246, 248, 0.99))
+        }
+    }
+
+    /// In-window toast banner gradient.
+    pub fn toast_banner(&self) -> (Color, Color) {
+        if self.dark {
+            (rgba(28, 28, 31, 0.96), rgba(12, 12, 14, 0.97))
+        } else {
+            (rgba(255, 255, 255, 0.98), rgba(244, 244, 246, 0.99))
+        }
+    }
+
+    /// `inset 0 1px 0` highlight on panels and popups.
+    pub fn inset_highlight(&self) -> Color {
+        if self.dark {
+            rgba(255, 255, 255, 0.05)
+        } else {
+            rgba(255, 255, 255, 0.9)
+        }
+    }
 }

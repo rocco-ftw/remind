@@ -10,8 +10,10 @@ no WebView, no HTML, no CSS.
   views; search, tag filters, and a compact card view.
 - Reminder dialog with 12-hour time stepper, custom calendar picker,
   description, tags, repeat days, sound choice, and snooze preset.
-- Always-on-top notification popups with Snooze and Dismiss, plus reminder
-  sounds and a system-notification fallback.
+- Always-on-top notification popups with a slide-and-fade entrance and exit,
+  Snooze and Dismiss, plus reminder sounds and a system-notification fallback.
+- Follows the Windows light/dark setting live; an explicit light or dark theme
+  can be pinned in the config file.
 - System tray icon, close-to-tray, launch at login, and keyboard shortcuts
   (`Ctrl+N`, `Ctrl+F`, `Ctrl+,`, `Esc`).
 - JSON store guarded by a file lock, with corruption recovery; warnings and
@@ -48,8 +50,17 @@ The output is `target\release\remind-native.exe`.
 Pass `--minimized` to start hidden in the tray. Windows starts it that way when
 launch-at-login is enabled.
 
+## Configuration
+
+Optional settings live in `%APPDATA%\remind\config\config.toml`. The theme key
+defaults to `system`, which follows the Windows app light/dark mode (including
+live changes while the app is running):
+
+```toml
+theme = "system" # system | light | dark
+```
+
 ## Data
 
-Reminders live in `%APPDATA%\remind\data\reminders.json`. The optional config
-file is loaded from the app's config directory, and diagnostics go to
+Reminders live in `%APPDATA%\remind\data\reminders.json`. Diagnostics go to
 `%APPDATA%\remind\data\remind.log`.

@@ -51,32 +51,23 @@ no WebView, no HTML, no CSS.
 
 - Windows 10 or 11 (x64).
 - Rust with the MSVC toolchain (stable, 2021 edition).
-- Visual Studio 2022 with the C++ x64 build tools (`VC.Tools.x86.x64`).
-- The local Windows SDK header/lib payloads unpacked under
-  `%LOCALAPPDATA%\sdk`:
-  - `microsoft.windows.sdk.cpp\c\Include\10.0.28000.0`
-  - `microsoft.windows.sdk.cpp.x64\c`
-
-  `build.ps1` checks for these paths and prints the exact message if one is
-  missing. The project expects the NuGet packages
-  `microsoft.windows.sdk.cpp` and `microsoft.windows.sdk.cpp.x64` (version
-  `10.0.28000.2957`) unzipped into that directory.
+- Visual Studio 2022 or Build Tools with the **Desktop development with C++**
+  workload (provides the MSVC linker and Windows SDK).
 
 ## Build
 
 Run from the repository root:
 
 ```powershell
-.\build.ps1          # release build
-.\build.ps1 -Dev     # debug build
-.\build.ps1 -Run     # release build, then launch
+cargo build --release
 ```
 
-`build.ps1` locates the latest MSVC toolset via `vswhere`, wires up the local
-Windows SDK paths, runs Cargo, and leaves the binary at:
+The binary is written to `target\release\remind-native.exe`.
 
-- `target\release\remind-native.exe` for release builds
-- `target\debug\remind-native.exe` for debug builds
+`build.ps1` is an optional wrapper for setups that use a locally unpacked
+Windows SDK under `%LOCALAPPDATA%\sdk`. It wires up that SDK with the MSVC
+toolset and runs the same release build (`-Dev` builds debug, `-Run` launches
+after building). Most setups don't need it.
 
 ## Usage
 

@@ -65,11 +65,6 @@ cargo build --release
 
 The binary is written to `target\release\remind-native.exe`.
 
-`build.ps1` is an optional wrapper for setups that use a locally unpacked
-Windows SDK under `%LOCALAPPDATA%\sdk`. It wires up that SDK with the MSVC
-toolset and runs the same release build (`-Dev` builds debug, `-Run` launches
-after building). Most setups don't need it.
-
 ## Usage
 
 ```powershell
@@ -185,7 +180,6 @@ Everything lives in this crate:
 │   ├── text.rs             Text shaping and font handling
 │   ├── svg.rs, icons.rs    Vector icon drawing
 │   └── util.rs             Small shared helpers
-├── build.ps1               MSVC + local Windows SDK build wrapper
 ├── Cargo.toml
 └── Cargo.lock
 ```
@@ -200,7 +194,7 @@ cargo test
 ```
 
 If Cargo cannot find the MSVC linker in your shell, run the command from a
-Visual Studio developer prompt or use the same environment `build.ps1` sets up.
+Visual Studio developer prompt so the MSVC environment is loaded.
 
 ## Contributing
 

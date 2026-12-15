@@ -270,7 +270,7 @@ pub fn build(d: &str, scale: f32) -> Option<Path> {
         }
     };
 
-    /// Angles and flags are not lengths, so they must not be scaled.
+    // Angles and flags are not lengths, so they must not be scaled.
     let num_raw = |i: &mut usize| -> Option<f32> {
         match toks.get(*i) {
             Some(Tok::Num(v)) => {

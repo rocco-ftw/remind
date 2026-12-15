@@ -12,6 +12,8 @@ use tiny_skia::Pixmap;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
+use crate::util::SetWindowLongPtrW;
+
 pub const TOAST_W: f32 = 380.0;
 pub const TOAST_H: f32 = 172.0;
 pub const TOAST_SLOTS: usize = 4;
@@ -82,7 +84,6 @@ extern "system" {
     fn GetDC(hwnd: *mut c_void) -> *mut c_void;
     fn ReleaseDC(hwnd: *mut c_void, hdc: *mut c_void) -> i32;
     fn GetWindowLongPtrW(hwnd: *mut c_void, index: i32) -> isize;
-    fn SetWindowLongPtrW(hwnd: *mut c_void, index: i32, value: isize) -> isize;
     fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
     fn UpdateLayeredWindow(
         hwnd: *mut c_void,

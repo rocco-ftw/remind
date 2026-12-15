@@ -542,7 +542,7 @@ impl Dialog {
         let h = self.hour24() as u32;
         let m = self.minute;
         let date = self.date.text.trim();
-        let mut base = if date.is_empty() {
+        let base = if date.is_empty() {
             let mut d = now
                 .date_naive()
                 .and_hms_opt(h, m, 0)
@@ -564,9 +564,6 @@ impl Dialog {
                 }
             }
             return None;
-        }
-        if !date.is_empty() {
-            base = base;
         }
         Some(base)
     }

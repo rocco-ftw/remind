@@ -13,6 +13,8 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
+use crate::util::SetWindowLongPtrW;
+
 const WM_CLOSE: u32 = 0x0010;
 const WM_NULL: u32 = 0x0000;
 const WM_APP: u32 = 0x8000;
@@ -77,7 +79,6 @@ extern "system" {
 
 #[link(name = "user32")]
 extern "system" {
-    fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
     fn CallWindowProcW(prev: isize, hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
     fn SendMessageW(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
     fn PostMessageW(hwnd: isize, msg: u32, w: usize, l: isize) -> i32;
@@ -106,7 +107,11 @@ fn wide(s: &str) -> Vec<u16> {
 /// case closing the window must quit (same fallback as the Tauri build).
 pub fn install(hwnd: isize) -> bool {
     unsafe {
-        let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wndproc as isize);
+        let prev = SetWindowLongPtrW(
+            hwnd as *mut c_void,
+            GWLP_WNDPROC,
+            wndproc as *const () as isize,
+        );
         PREV_PROC.store(prev, Ordering::SeqCst);
         MAIN_HWND.store(hwnd, Ordering::SeqCst);
 

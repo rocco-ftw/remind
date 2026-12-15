@@ -1,8 +1,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 
 use anyhow::{anyhow, Context, Result};
 use chrono::Local;
@@ -17,29 +16,6 @@ pub fn default_data_path() -> Result<PathBuf> {
     Ok(d.data_dir().join("reminders.json"))
 }
 
-/// Non-blocking exclusive lock. Ok(None) means someone else holds it.
-/// Keep the returned File alive for as long as you want to hold the lock.
-pub fn try_lock(path: &Path) -> Result<Option<File>> {
-    if let Some(p) = path.parent() {
-        fs::create_dir_all(p).with_context(|| format!("cannot create {}", p.display()))?;
-    }
-    let f = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .open(path)
-        .with_context(|| format!("cannot open lock file {}", path.display()))?;
-    match f.try_lock_exclusive() {
-        Ok(()) => Ok(Some(f)),
-        Err(e) => {
-            if e.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
-                Ok(None)
-            } else {
-                Err(e).with_context(|| format!("cannot lock {}", path.display()))
-            }
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct Store {
     pub path: PathBuf,
@@ -49,14 +25,6 @@ pub struct Store {
 impl Store {
     pub fn new(path: PathBuf) -> Self {
         Store { path, notice: Arc::new(Mutex::new(None)) }
-    }
-
-    pub fn daemon_lock_path(&self) -> PathBuf {
-        self.path.with_extension("daemon.lock")
-    }
-
-    pub fn gui_lock_path(&self) -> PathBuf {
-        self.path.with_extension("gui.lock")
     }
 
     /// Set when a corrupt data file was moved aside. Taken once.
@@ -91,6 +59,7 @@ impl Store {
         match serde_json::from_str::<Db>(&text) {
             Ok(mut db) => {
                 db.migrate();
+                db.dedupe_ids()?;
                 Ok(db)
             }
             Err(e) => {
@@ -133,10 +102,6 @@ impl Store {
         let _lock = self.open_lock()?;
         let db = self.load()?;
         f(&db)
-    }
-
-    pub fn mtime(&self) -> Option<SystemTime> {
-        fs::metadata(&self.path).and_then(|m| m.modified()).ok()
     }
 }
 
@@ -207,5 +172,29 @@ mod tests {
         assert_eq!(v, 1);
         assert_eq!(next, 3);
         assert!(has_created);
+    }
+
+    #[test]
+    fn duplicate_ids_are_repaired() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("r.json");
+        fs::write(
+            &p,
+            r#"{"version":1,"next_id":1,"reminders":[
+                {"id":1,"message":"a","due":"2030-01-01T10:00:00+00:00"},
+                {"id":1,"message":"b","due":"2030-01-02T10:00:00+00:00"}
+            ]}"#,
+        )
+        .unwrap();
+        let store = Store::new(p);
+        let (ids, next_id) = store
+            .read(|db| {
+                let mut ids: Vec<u64> = db.reminders.iter().map(|r| r.id).collect();
+                ids.sort();
+                Ok((ids, db.next_id))
+            })
+            .unwrap();
+        assert_eq!(ids, vec![1, 2]);
+        assert_eq!(next_id, 2);
     }
 }

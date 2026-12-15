@@ -188,6 +188,9 @@ impl App {
             if let Ok(list) = s.read(|db| Ok(db.reminders.clone())) {
                 ui.reminders = list;
             }
+            if let Some(msg) = s.take_notice() {
+                ui.notify(msg);
+            }
         }
         App {
             window: None,
@@ -451,16 +454,6 @@ impl App {
             Ok(())
         });
         self.begin_toast_close(i);
-    }
-
-    fn logical_size(&self) -> (f32, f32) {
-        match &self.window {
-            Some(w) => {
-                let s = w.inner_size();
-                (s.width as f32 / self.scale, s.height as f32 / self.scale)
-            }
-            None => (0.0, 0.0),
-        }
     }
 
     fn render(&mut self) {

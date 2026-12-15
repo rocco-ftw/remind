@@ -150,8 +150,9 @@ Remind stores everything locally under `%APPDATA%\remind`:
 
 - **Locking:** reads and writes take an exclusive lock via a lock file next to
   `reminders.json`, so concurrent updates cannot corrupt the store.
-- **Migration:** older store files are upgraded automatically on load, and
-  duplicate or missing reminder IDs are repaired.
+- **Migration:** older store files are upgraded automatically on load, duplicate
+  reminder IDs are given fresh IDs, and the ID counter is advanced past existing
+  reminders.
 - **Corruption recovery:** if `reminders.json` cannot be parsed, it is moved
   aside to `reminders.json.corrupt-<timestamp>` and the app starts with an empty
   store. The bad file is preserved so you can inspect or repair it manually.

@@ -202,7 +202,6 @@ enum Status {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum CardAction {
-    Toggle,
     Snooze,
     Done,
     Edit,
@@ -253,7 +252,6 @@ pub struct Card {
     time: String,
     countdown: String,
     snoozed: String,
-    snooze_text: String,
 }
 
 impl Card {
@@ -294,7 +292,6 @@ impl Card {
 
 fn ui_action(id: u64, a: CardAction) -> Action {
     match a {
-        CardAction::Toggle => Action::CardToggle(id),
         CardAction::Snooze => Action::CardSnooze(id),
         CardAction::Done => Action::CardDone(id),
         CardAction::Edit => Action::CardEdit(id),
@@ -360,10 +357,6 @@ impl Input {
     pub fn end(&mut self) {
         self.caret = self.text.chars().count();
     }
-
-    fn caret_prefix(&self) -> String {
-        self.text.chars().take(self.caret).collect()
-    }
 }
 
 /// Applies one editing key to a buffer. Returns false for keys it ignores.
@@ -398,15 +391,6 @@ pub const SNOOZES: [(i64, &str); 5] = [
 ];
 
 const DAY_SHORT: [&str; 7] = ["Su", "M", "Tu", "We", "Th", "Fr", "Sa"];
-const DAY_LONG: [&str; 7] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-];
 
 /// State of the `<dialog>` from `ReminderDialog.vue`.
 #[derive(Clone, Debug)]
@@ -627,7 +611,6 @@ pub struct Layout {
     /// Content box of `.page-head` (inside its horizontal padding).
     pub header: R,
     pub h1_size: f32,
-    pub head_pad_top: f32,
     pub lede: bool,
     pub search: R,
     pub btn_test: R,
@@ -686,7 +669,6 @@ pub struct DialogLayout {
     pub cancel: R,
     pub menu: Option<(R, Vec<R>)>,
     pub menu_kind: u8,
-    pub kept: Option<R>,
     /// Calendar popover, when `Dialog::cal_open`.
     pub calendar: Option<CalendarLayout>,
     /// `.irow.top` inherits `.top`'s border-bottom, drawn across the form.
@@ -727,7 +709,6 @@ pub struct ToastLayout {
 #[derive(Default, Clone, Debug)]
 pub struct SettingsLayout {
     pub header: R,
-    pub lede: bool,
     pub form_x: f32,
     pub form_w: f32,
     /// Width of `.top` (inside the scroll padding).
@@ -1104,32 +1085,6 @@ fn repeat_label(r: &Reminder) -> String {
     }
 }
 
-/// `snoozeText` from `ReminderCard.vue` / `Toast.vue`.
-fn snooze_text(secs: i64) -> String {
-    let m = (secs as f64 / 60.0).round() as i64;
-    if m >= 60 && m % 60 == 0 {
-        format!("{} hr", m / 60)
-    } else {
-        format!("{m} min")
-    }
-}
-
-fn frame_debug() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("REMIND_FRAME_DEBUG").is_some())
-}
-
-fn vgrad_at(top: Color, bottom: Color, k: f32) -> Color {
-    let k = k.clamp(0.0, 1.0);
-    let mix = |a: f32, b: f32| a + (b - a) * k;
-    Color::from_rgba8(
-        (mix(top.red(), bottom.red()) * 255.0).round() as u8,
-        (mix(top.green(), bottom.green()) * 255.0).round() as u8,
-        (mix(top.blue(), bottom.blue()) * 255.0).round() as u8,
-        255,
-    )
-}
-
 /// Multiplies a color's alpha, for the `opacity: .85/.9` icons.
 fn fade(c: Color, a: f32) -> Color {
     Color::from_rgba8(
@@ -1347,10 +1302,6 @@ impl Ui {
         self.caret_epoch = std::time::Instant::now();
     }
 
-    pub fn settle_caret(&mut self) {
-        self.caret_drawn_on = self.caret_on();
-    }
-
     pub fn caret_needs_paint(&self) -> bool {
         self.caret_drawn_on != self.caret_on()
     }
@@ -1555,7 +1506,6 @@ impl Ui {
             head: R::new(main_x, head_y, main_w, head_h),
             header: R::new(header_x, head_y + head_pad_top, header_w, head_content_h),
             h1_size,
-            head_pad_top,
             lede: !stacked && !compact_head && !self.view_settings,
             compact_stats,
             ..Layout::default()
@@ -1987,7 +1937,6 @@ impl Ui {
                 top_w - head_pad * 2.0,
                 h1_size * 1.02,
             ),
-            lede: false,
             form_x,
             form_w,
             top_w,
@@ -2584,7 +2533,6 @@ impl Ui {
             time,
             countdown,
             snoozed: r.snoozed_count.to_string(),
-            snooze_text: snooze_text(r.snooze_secs),
         };
         (card, card_h)
     }
@@ -3501,7 +3449,6 @@ impl Ui {
                     CardAction::Edit => ("pencil", t.muted),
                     CardAction::Duplicate => ("copy", t.muted),
                     CardAction::Remove => ("trash", t.red),
-                    CardAction::Toggle => continue,
                 };
                 icons::draw(c, icon, br.x + 6.5, br.y + 6.5, 14.0, color);
             }

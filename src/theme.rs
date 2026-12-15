@@ -5,6 +5,8 @@
 
 use tiny_skia::Color;
 
+// CSS design tokens kept 1:1 with app/src/styles.css; some are currently unused.
+#[allow(dead_code)]
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub dark: bool,

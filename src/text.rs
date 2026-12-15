@@ -93,10 +93,6 @@ impl<'a> TextStyle<'a> {
         self.wrap = on;
         self
     }
-    pub fn align(mut self, align: Align) -> Self {
-        self.align = Some(align);
-        self
-    }
 }
 
 /// Identity of a shaped string. Shaping is by far the most expensive part of a
@@ -362,12 +358,5 @@ impl TextSystem {
     ) -> TextMetrics {
         let m = self.measure(text, s, c.scale);
         self.draw(c, x + (w - m.width) / 2.0, y, text, s)
-    }
-
-    /// Vertically centered single line inside `r`.
-    pub fn draw_vcenter(&mut self, c: &mut Canvas, r: crate::gfx::R, x: f32, text: &str, s: &TextStyle) -> TextMetrics {
-        let m = self.measure(text, s, c.scale);
-        let top = r.y + (r.h - m.height) / 2.0;
-        self.draw(c, x, top, text, s)
     }
 }

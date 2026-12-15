@@ -96,10 +96,6 @@ impl Canvas {
         pb.finish()
     }
 
-    pub fn fill_all(&mut self, color: Color) {
-        self.pixmap.fill(color);
-    }
-
     /// `background: rgba(0,0,0,a)` over everything. tiny-skia stores
     /// premultiplied pixels, and scaling a premultiplied color by `1-a` is
     /// exactly the source-over result, so the alpha channel is left alone.
@@ -114,12 +110,6 @@ impl Canvas {
             px[1] = lut[px[1] as usize];
             px[2] = lut[px[2] as usize];
         }
-    }
-
-    /// Copies whole pixel rows from `src`, used to clip dialog content that
-    /// scrolls past the panel's padding box.
-    pub fn copy_rows(&mut self, src: &Pixmap, y0: u32, y1: u32) {
-        self.copy_band(src, y0, y1, 0, self.pixmap.width());
     }
 
     /// Copies a horizontal band of pixels, leaving the rest of the canvas
@@ -261,55 +251,6 @@ impl Canvas {
             .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), Some(mask));
     }
 
-    /// Vertical gradient over an arbitrary span, clipped to a rounded rect.
-    pub fn fill_rr_vgrad_span(
-        &mut self,
-        r: R,
-        radius: f32,
-        y0: f32,
-        y1: f32,
-        top: Color,
-        bottom: Color,
-    ) {
-        let Some(path) = self.rr_path(r, radius) else { return };
-        let Some(shader) = LinearGradient::new(
-            Point::from_xy(0.0, self.p(y0)),
-            Point::from_xy(0.0, self.p(y1)),
-            vec![GradientStop::new(0.0, top), GradientStop::new(1.0, bottom)],
-            SpreadMode::Pad,
-            Transform::identity(),
-        ) else {
-            return;
-        };
-        let mut paint = Paint::default();
-        paint.shader = shader;
-        self.pixmap
-            .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
-    }
-
-    /// 1px (logical) CSS border drawn inside the rounded rect.
-    pub fn stroke_rr(&mut self, r: R, radius: f32, width: f32, color: Color) {
-        let w = width.max(0.01);
-        let inner = R::new(r.x + w / 2.0, r.y + w / 2.0, r.w - w, r.h - w);
-        if inner.w <= 0.0 || inner.h <= 0.0 {
-            return;
-        }
-        let Some(path) = self.rr_path(inner, (radius - w / 2.0).max(0.0)) else {
-            return;
-        };
-        let mut paint = Paint::default();
-        paint.set_color(color);
-        paint.anti_alias = true;
-        let stroke = Stroke {
-            width: self.p(w),
-            line_cap: tiny_skia::LineCap::Round,
-            line_join: tiny_skia::LineJoin::Round,
-            ..Stroke::default()
-        };
-        self.pixmap
-            .stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-    }
-
     pub fn circle(&mut self, cx: f32, cy: f32, radius: f32, color: Color) {
         let Some(path) = PathBuilder::from_circle(self.p(cx), self.p(cy), self.p(radius)) else {
             return;
@@ -318,15 +259,6 @@ impl Canvas {
         paint.set_color(color);
         self.pixmap
             .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
-    }
-
-    /// Filled path already in device pixels.
-    pub fn fill_path(&mut self, path: &Path, color: Color) {
-        let mut paint = Paint::default();
-        paint.set_color(color);
-        paint.anti_alias = true;
-        self.pixmap
-            .fill_path(path, &paint, FillRule::Winding, Transform::identity(), None);
     }
 
     /// Stroked path already in device pixels.

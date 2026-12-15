@@ -227,6 +227,8 @@ impl Db {
         Ok(id)
     }
 
+    // Test helper used by unit tests in daemon.rs and store.rs.
+    #[allow(dead_code)]
     pub fn add(
         &mut self,
         message: &str,

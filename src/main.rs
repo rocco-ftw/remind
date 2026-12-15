@@ -65,6 +65,9 @@ struct App {
     mods: ModifiersState,
     last_poll: Instant,
     last_tick: Instant,
+    /// When the last wheel notch landed / animation frame ran; paces the
+    /// smooth-scroll easing in `about_to_wait`.
+    last_scroll_anim: Instant,
     store: Option<Store>,
     scale: f32,
     cfg: Config,
@@ -199,6 +202,7 @@ impl App {
             mods: ModifiersState::empty(),
             last_poll: Instant::now(),
             last_tick: Instant::now(),
+            last_scroll_anim: Instant::now(),
             store,
             scale: 1.0,
             cfg,
@@ -776,12 +780,17 @@ impl App {
 
     // ------------------------------------------------------------------ input
 
-    fn wheel(&mut self, dy: f32) {
+    fn wheel(&mut self, dy: f32, smooth: bool) {
         if dy == 0.0 {
             return;
         }
         let (x, y) = self.cursor;
         let Some(l) = &self.layout else { return };
+        // Line deltas (mouse wheel notches) accumulate into a target that
+        // `about_to_wait` eases toward over several frames, like a browser.
+        // Pixel deltas (trackpads) are already continuous, so apply them
+        // directly and cancel any in-flight glide.
+        let mut scrolled = false;
         if let Some(d) = &l.dialog {
             let step = if dy < 0.0 { 1 } else { -1 };
             if d.digit[0].contains(x, y)
@@ -795,12 +804,27 @@ impl App {
             {
                 self.step_minute(step);
             } else {
-                self.ui.dialog_scroll += dy;
+                self.ui.dialog_scroll_target += dy;
+                if !smooth {
+                    self.ui.dialog_scroll = self.ui.dialog_scroll_target;
+                }
+                scrolled = true;
             }
         } else if l.settings.is_some() {
-            self.ui.settings_scroll += dy;
+            self.ui.settings_scroll_target += dy;
+            if !smooth {
+                self.ui.settings_scroll = self.ui.settings_scroll_target;
+            }
+            scrolled = true;
         } else {
-            self.ui.page_scroll += dy;
+            self.ui.page_scroll_target += dy;
+            if !smooth {
+                self.ui.page_scroll = self.ui.page_scroll_target;
+            }
+            scrolled = true;
+        }
+        if scrolled {
+            self.last_scroll_anim = Instant::now();
         }
         self.redraw();
     }
@@ -1261,11 +1285,11 @@ impl ApplicationHandler for App {
                 self.click();
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let dy = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => -y * 100.0,
-                    MouseScrollDelta::PixelDelta(p) => -p.y as f32,
+                let (dy, smooth) = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => (-y * 100.0, true),
+                    MouseScrollDelta::PixelDelta(p) => (-p.y as f32, false),
                 };
-                self.wheel(dy);
+                self.wheel(dy, smooth);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state != ElementState::Pressed {
@@ -1403,12 +1427,22 @@ impl ApplicationHandler for App {
         self.toasts
             .retain(|t| t.closing.is_none_or(|c| c.elapsed() < TOAST_OUT));
 
+        // Smooth scrolling: ease the displayed offsets toward the wheel
+        // targets. `wheel()` resets the clock, so the first step after a
+        // notch is small no matter how long the loop was idle before it.
+        let scroll_dt = start.duration_since(self.last_scroll_anim);
+        self.last_scroll_anim = start;
+        let scrolling = self.ui.animate_scrolls(scroll_dt);
+        if scrolling {
+            dirty = true;
+        }
+
         let editing = self.ui.editing();
         let blink_due = editing && self.ui.caret_needs_paint();
         if dirty || blink_due {
             self.redraw();
         }
-        let wait = if animating {
+        let wait = if animating || scrolling {
             Duration::from_millis(16)
         } else if editing {
             self.ui.caret_wait().min(POLL)

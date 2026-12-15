@@ -54,7 +54,13 @@ mod tests {
         store
             .modify(|db| {
                 db.add("one-shot", now - Duration::minutes(5), None, vec![], now)?;
-                db.add("repeater", now - Duration::hours(5), Some(3600), vec![], now)?;
+                db.add(
+                    "repeater",
+                    now - Duration::hours(5),
+                    Some(3600),
+                    vec![],
+                    now,
+                )?;
                 db.add("future", now + Duration::hours(1), None, vec![], now)?;
                 Ok(())
             })

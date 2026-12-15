@@ -47,7 +47,10 @@ pub struct Canvas {
 
 impl Canvas {
     pub fn new(w: u32, h: u32, scale: f32) -> Option<Canvas> {
-        Some(Canvas { pixmap: Pixmap::new(w, h)?, scale })
+        Some(Canvas {
+            pixmap: Pixmap::new(w, h)?,
+            scale,
+        })
     }
 
     pub fn from_pixmap(pixmap: Pixmap, scale: f32) -> Canvas {
@@ -87,7 +90,14 @@ impl Canvas {
         pb.line_to(x + w - rad, y);
         pb.cubic_to(x + w - rad + k, y, x + w, y + rad - k, x + w, y + rad);
         pb.line_to(x + w, y + h - rad);
-        pb.cubic_to(x + w, y + h - rad + k, x + w - rad + k, y + h, x + w - rad, y + h);
+        pb.cubic_to(
+            x + w,
+            y + h - rad + k,
+            x + w - rad + k,
+            y + h,
+            x + w - rad,
+            y + h,
+        );
         pb.line_to(x + rad, y + h);
         pb.cubic_to(x + rad - k, y + h, x, y + h - rad + k, x, y + h - rad);
         pb.line_to(x, y + rad);
@@ -105,7 +115,7 @@ impl Canvas {
         for (i, v) in lut.iter_mut().enumerate() {
             *v = (i as f32 * k).round() as u8;
         }
-        for px in self.pixmap.data_mut().chunks_exact_mut(4) {
+        for px in self.pixmap.data_mut().as_chunks_mut::<4>().0 {
             px[0] = lut[px[0] as usize];
             px[1] = lut[px[1] as usize];
             px[2] = lut[px[2] as usize];
@@ -140,20 +150,30 @@ impl Canvas {
         let Some(rect) = self.rect(r) else { return };
         let mut paint = Paint::default();
         paint.set_color(color);
-        self.pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+        self.pixmap
+            .fill_rect(rect, &paint, Transform::identity(), None);
     }
 
     pub fn fill_rr(&mut self, r: R, radius: f32, color: Color) {
-        let Some(path) = self.rr_path(r, radius) else { return };
+        let Some(path) = self.rr_path(r, radius) else {
+            return;
+        };
         let mut paint = Paint::default();
         paint.set_color(color);
-        self.pixmap
-            .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        self.pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 
     /// Vertical `linear-gradient(180deg, top, bottom)` clipped to a rounded rect.
     pub fn fill_rr_vgrad(&mut self, r: R, radius: f32, top: Color, bottom: Color) {
-        let Some(path) = self.rr_path(r, radius) else { return };
+        let Some(path) = self.rr_path(r, radius) else {
+            return;
+        };
         let (x0, y0, y1) = (self.p(r.x), self.p(r.y), self.p(r.bottom()));
         let Some(shader) = LinearGradient::new(
             Point::from_xy(x0, y0),
@@ -164,15 +184,24 @@ impl Canvas {
         ) else {
             return;
         };
-        let mut paint = Paint::default();
-        paint.shader = shader;
-        self.pixmap
-            .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        let paint = Paint {
+            shader,
+            ..Default::default()
+        };
+        self.pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 
     /// Horizontal gradient clipped to a rounded rect.
     pub fn fill_rr_hgrad(&mut self, r: R, radius: f32, left: Color, right: Color) {
-        let Some(path) = self.rr_path(r, radius) else { return };
+        let Some(path) = self.rr_path(r, radius) else {
+            return;
+        };
         let (x0, x1, y0) = (self.p(r.x), self.p(r.right()), self.p(r.y));
         let Some(shader) = LinearGradient::new(
             Point::from_xy(x0, y0),
@@ -183,10 +212,17 @@ impl Canvas {
         ) else {
             return;
         };
-        let mut paint = Paint::default();
-        paint.shader = shader;
-        self.pixmap
-            .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        let paint = Paint {
+            shader,
+            ..Default::default()
+        };
+        self.pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 
     /// Even-odd fill of `outer` minus `inner`, i.e. a 1px ring with rounded corners.
@@ -198,8 +234,10 @@ impl Canvas {
         inner_radius: f32,
         color: Color,
     ) {
-        let (Some(o), Some(i)) = (self.rr_path(outer, outer_radius), self.rr_path(inner, inner_radius))
-        else {
+        let (Some(o), Some(i)) = (
+            self.rr_path(outer, outer_radius),
+            self.rr_path(inner, inner_radius),
+        ) else {
             return;
         };
         let mut pb = PathBuilder::new();
@@ -209,16 +247,25 @@ impl Canvas {
         let mut paint = Paint::default();
         paint.set_color(color);
         paint.anti_alias = true;
-        self.pixmap
-            .fill_path(&path, &paint, FillRule::EvenOdd, Transform::identity(), None);
+        self.pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::EvenOdd,
+            Transform::identity(),
+            None,
+        );
     }
 
     /// Horizontal gradient with explicit stops, clipped to a rounded rect.
     pub fn fill_rr_hgrad_stops(&mut self, r: R, radius: f32, stops: &[(f32, Color)]) {
-        let Some(path) = self.rr_path(r, radius) else { return };
+        let Some(path) = self.rr_path(r, radius) else {
+            return;
+        };
         let (x0, x1, y0) = (self.p(r.x), self.p(r.right()), self.p(r.y));
-        let stops: Vec<GradientStop> =
-            stops.iter().map(|(p, c)| GradientStop::new(*p, *c)).collect();
+        let stops: Vec<GradientStop> = stops
+            .iter()
+            .map(|(p, c)| GradientStop::new(*p, *c))
+            .collect();
         let Some(shader) = LinearGradient::new(
             Point::from_xy(x0, y0),
             Point::from_xy(x1, y0),
@@ -228,10 +275,17 @@ impl Canvas {
         ) else {
             return;
         };
-        let mut paint = Paint::default();
-        paint.shader = shader;
-        self.pixmap
-            .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        let paint = Paint {
+            shader,
+            ..Default::default()
+        };
+        self.pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 
     /// A mask the size of the canvas filled with a rounded rect, for clipping.
@@ -244,11 +298,18 @@ impl Canvas {
 
     /// Fills a rounded rect only where `mask` is opaque.
     pub fn fill_rr_masked(&mut self, r: R, radius: f32, color: Color, mask: &Mask) {
-        let Some(path) = self.rr_path(r, radius) else { return };
+        let Some(path) = self.rr_path(r, radius) else {
+            return;
+        };
         let mut paint = Paint::default();
         paint.set_color(color);
-        self.pixmap
-            .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), Some(mask));
+        self.pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            Some(mask),
+        );
     }
 
     pub fn circle(&mut self, cx: f32, cy: f32, radius: f32, color: Color) {
@@ -257,8 +318,13 @@ impl Canvas {
         };
         let mut paint = Paint::default();
         paint.set_color(color);
-        self.pixmap
-            .fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        self.pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 
     /// Stroked path already in device pixels.
@@ -285,7 +351,8 @@ impl Canvas {
         if let Some(rect) = Rect::from_xywh(dx, dy, dw, dh) {
             let mut paint = Paint::default();
             paint.set_color(color);
-            self.pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+            self.pixmap
+                .fill_rect(rect, &paint, Transform::identity(), None);
         }
     }
 
@@ -298,7 +365,8 @@ impl Canvas {
         if let Some(rect) = Rect::from_xywh(dx, dy, dw, dh) {
             let mut paint = Paint::default();
             paint.set_color(color);
-            self.pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+            self.pixmap
+                .fill_rect(rect, &paint, Transform::identity(), None);
         }
     }
 
@@ -425,8 +493,7 @@ impl Canvas {
                 }
                 let di = ((ty * dw + tx) * 4) as usize;
                 let inv = 255 - sa;
-                ddata[di] =
-                    ((sdata[si] as u32 * k + ddata[di] as u32 * inv + 127) / 255) as u8;
+                ddata[di] = ((sdata[si] as u32 * k + ddata[di] as u32 * inv + 127) / 255) as u8;
                 ddata[di + 1] =
                     ((sdata[si + 1] as u32 * k + ddata[di + 1] as u32 * inv + 127) / 255) as u8;
                 ddata[di + 2] =
@@ -443,8 +510,8 @@ fn erf(x: f32) -> f32 {
     let x = x.abs();
     let t = 1.0 / (1.0 + 0.327_591_1 * x);
     let y = 1.0
-        - (((((1.061_405_429 * t - 1.453_152_027) * t) + 1.421_413_741) * t - 0.284_496_736) * t
-            + 0.254_829_592)
+        - (((((1.061_405_4 * t - 1.453_152_1) * t) + 1.421_413_8) * t - 0.284_496_72) * t
+            + 0.254_829_6)
             * t
             * (-x * x).exp();
     sign * y
@@ -461,10 +528,14 @@ pub fn downscale(src: &Pixmap, tw: u32, th: u32) -> Option<Pixmap> {
     let odata = out.data_mut();
     for ty in 0..th {
         let y0 = (ty as u64 * sh as u64 / th as u64) as u32;
-        let y1 = (((ty as u64 + 1) * sh as u64 / th as u64) as u32).max(y0 + 1).min(sh);
+        let y1 = (((ty as u64 + 1) * sh as u64 / th as u64) as u32)
+            .max(y0 + 1)
+            .min(sh);
         for tx in 0..tw {
             let x0 = (tx as u64 * sw as u64 / tw as u64) as u32;
-            let x1 = (((tx as u64 + 1) * sw as u64 / tw as u64) as u32).max(x0 + 1).min(sw);
+            let x1 = (((tx as u64 + 1) * sw as u64 / tw as u64) as u32)
+                .max(x0 + 1)
+                .min(sw);
             let (mut r, mut g, mut b, mut a, mut n) = (0u32, 0u32, 0u32, 0u32, 0u32);
             for sy in y0..y1 {
                 for sx in x0..x1 {

@@ -20,8 +20,22 @@ const BELL: &[(f32, f32)] = &[(1.0, 1.0), (2.76, 0.5), (5.4, 0.25), (8.93, 0.1)]
 const PURE: &[(f32, f32)] = &[(1.0, 1.0)];
 const BUZZ: &[(f32, f32)] = &[(1.0, 1.0), (3.0, 0.3), (5.0, 0.15)];
 
-fn n(freq: f32, start: f32, dur: f32, gain: f32, decay: f32, partials: &'static [(f32, f32)]) -> Note {
-    Note { freq, start, dur, gain, decay, partials }
+fn n(
+    freq: f32,
+    start: f32,
+    dur: f32,
+    gain: f32,
+    decay: f32,
+    partials: &'static [(f32, f32)],
+) -> Note {
+    Note {
+        freq,
+        start,
+        dur,
+        gain,
+        decay,
+        partials,
+    }
 }
 
 fn notes(name: &str) -> Option<Vec<Note>> {

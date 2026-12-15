@@ -12,9 +12,9 @@
 
 use std::collections::HashSet;
 
+use crate::model::Reminder;
 use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Timelike};
 use cosmic_text::{Family, Weight};
-use crate::model::Reminder;
 use tiny_skia::{Color, PathBuilder, Pixmap};
 
 use crate::gfx::{Canvas, R};
@@ -33,7 +33,9 @@ const DATE_PICKER: [[u8; 13]; 13] = [
     [1, 1, 1, 64, 64, 64, 63, 64, 64, 64, 1, 1, 1],
     [1, 127, 192, 127, 127, 127, 127, 127, 127, 127, 127, 127, 1],
     [0, 127, 0, 1, 0, 1, 0, 1, 0, 1, 0, 192, 0],
-    [64, 255, 192, 192, 192, 192, 192, 192, 192, 192, 192, 255, 64],
+    [
+        64, 255, 192, 192, 192, 192, 192, 192, 192, 192, 192, 255, 64,
+    ],
     [63, 127, 0, 1, 0, 1, 0, 1, 0, 1, 0, 192, 63],
     [64, 127, 1, 64, 1, 1, 64, 1, 64, 1, 1, 192, 64],
     [63, 127, 0, 127, 191, 64, 255, 64, 191, 127, 0, 192, 63],
@@ -189,7 +191,10 @@ impl Action {
     /// True when the pointer is over a spot where a click starts text entry, so
     /// the OS should show the text I-beam instead of the hand/arrow.
     pub fn is_text_input(&self) -> bool {
-        matches!(self, Action::Search | Action::DlgField(_) | Action::SetField(_))
+        matches!(
+            self,
+            Action::Search | Action::DlgField(_) | Action::SetField(_)
+        )
     }
 }
 
@@ -319,7 +324,10 @@ impl Input {
     }
 
     fn byte_at(&self, ch: usize) -> usize {
-        self.text.char_indices().nth(ch).map_or(self.text.len(), |(i, _)| i)
+        self.text
+            .char_indices()
+            .nth(ch)
+            .map_or(self.text.len(), |(i, _)| i)
     }
 
     pub fn insert(&mut self, ch: char) {
@@ -429,10 +437,7 @@ impl Dialog {
         let base = now + chrono::Duration::minutes(5);
         let stamp = base.timestamp();
         let rounded = ((stamp as f64 / 300.0).ceil() as i64) * 300;
-        let at = Local
-            .timestamp_opt(rounded, 0)
-            .single()
-            .unwrap_or(base);
+        let at = Local.timestamp_opt(rounded, 0).single().unwrap_or(base);
         let h24 = at.hour();
         let snooze = SNOOZES
             .iter()
@@ -496,7 +501,11 @@ impl Dialog {
             focus: None,
             armed: false,
             armed_at: None,
-            kept: if r.repeat_days.is_empty() { r.repeat_secs } else { None },
+            kept: if r.repeat_days.is_empty() {
+                r.repeat_secs
+            } else {
+                None
+            },
             menu: None,
             cal_open: false,
             cal_month: r.due.month(),
@@ -523,7 +532,7 @@ impl Dialog {
 
     /// `firstDue` from the Vue component.
     pub fn first_due(&self, now: DateTime<Local>) -> Option<DateTime<Local>> {
-        let h = self.hour24() as u32;
+        let h = self.hour24();
         let m = self.minute;
         let date = self.date.text.trim();
         let base = if date.is_empty() {
@@ -933,7 +942,10 @@ impl Layout {
 
     /// Which card the pointer is over, for the hover lift and action reveal.
     pub fn card_at(&self, x: f32, y: f32) -> Option<u64> {
-        self.cards.iter().find(|c| c.rect.contains(x, y)).map(|c| c.id)
+        self.cards
+            .iter()
+            .find(|c| c.rect.contains(x, y))
+            .map(|c| c.id)
     }
 }
 
@@ -951,7 +963,10 @@ struct Stats {
 fn stats_of(all: &[Reminder], now: DateTime<Local>) -> Stats {
     let end = now.date_naive().and_hms_opt(23, 59, 59).unwrap();
     let end = Local.from_local_datetime(&end).single().unwrap_or(now);
-    let mut s = Stats { total: all.len(), ..Stats::default() };
+    let mut s = Stats {
+        total: all.len(),
+        ..Stats::default()
+    };
     for r in all {
         if r.fired {
             s.done += 1;
@@ -1060,7 +1075,13 @@ fn when_label(due: DateTime<Local>, now: DateTime<Local>) -> String {
 
 /// `repeatText` from `app/src/time.ts`.
 fn repeat_text(secs: i64) -> String {
-    for (label, unit) in [("w", 604_800), ("d", 86_400), ("h", 3_600), ("m", 60), ("s", 1)] {
+    for (label, unit) in [
+        ("w", 604_800),
+        ("d", 86_400),
+        ("h", 3_600),
+        ("m", 60),
+        ("s", 1),
+    ] {
         if secs % unit == 0 {
             return format!("{}{label}", secs / unit);
         }
@@ -1120,7 +1141,11 @@ fn lerp_color(a: Color, b: Color, k: f32) -> Color {
 }
 
 fn panel_color(t: &Theme, y: f32, y0: f32, y1: f32) -> Color {
-    let k = if y1 > y0 { ((y - y0) / (y1 - y0)).clamp(0.0, 1.0) } else { 0.0 };
+    let k = if y1 > y0 {
+        ((y - y0) / (y1 - y0)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let mix = |a: f32, b: f32| a + (b - a) * k;
     Color::from_rgba8(
         (mix(t.panel_top.red(), t.panel_bottom.red()) * 255.0).round() as u8,
@@ -1138,7 +1163,12 @@ fn snap(v: f32, scale: f32) -> f32 {
 fn snapped(r: R, scale: f32) -> R {
     let x = snap(r.x, scale);
     let y = snap(r.y, scale);
-    R::new(x, y, snap(r.right(), scale) - x, snap(r.bottom(), scale) - y)
+    R::new(
+        x,
+        y,
+        snap(r.right(), scale) - x,
+        snap(r.bottom(), scale) - y,
+    )
 }
 
 /// `.stat`, `.queue`: opaque panel gradient, hairline border, inset highlight.
@@ -1154,7 +1184,10 @@ fn panel(c: &mut Canvas, t: &Theme, r: R, radius: f32) {
     let top = over(t.line, panel_color(t, sr.y + sr.h - 0.5, sr.y, sr.bottom()));
     let bottom = over(t.line, panel_color(t, sr.y + 0.5, sr.y, sr.bottom()));
     c.fill(R::new(sr.x + rad, sr.y, sr.w - 2.0 * rad, 1.0), top);
-    c.fill(R::new(sr.x + rad, sr.bottom() - 1.0, sr.w - 2.0 * rad, 1.0), bottom);
+    c.fill(
+        R::new(sr.x + rad, sr.bottom() - 1.0, sr.w - 2.0 * rad, 1.0),
+        bottom,
+    );
     c.fill(
         R::new(sr.x + rad, sr.y + 1.0, sr.w - 2.0 * rad, 1.0),
         t.wash(0.045),
@@ -1336,7 +1369,11 @@ impl Ui {
                 match key {
                     Key::Escape | Key::Enter => d.menu = None,
                     Key::Up | Key::Down => {
-                        let n = if kind == 0 { SOUNDS.len() } else { SNOOZES.len() };
+                        let n = if kind == 0 {
+                            SOUNDS.len()
+                        } else {
+                            SNOOZES.len()
+                        };
                         let cur = if kind == 0 { d.sound } else { d.snooze };
                         let next = if key == Key::Down {
                             (cur + 1) % n
@@ -1541,7 +1578,11 @@ impl Ui {
 
             let nav_w = |s: &mut Self, label: &str| {
                 s.text
-                    .measure(label, &sans_control(13.5, Weight(450), s.theme.muted), scale)
+                    .measure(
+                        label,
+                        &sans_control(13.5, Weight(450), s.theme.muted),
+                        scale,
+                    )
                     .width
                     + 18.0
                     + 15.0
@@ -1612,7 +1653,11 @@ impl Ui {
             + 8.0
             + self
                 .text
-                .measure("Test", &sans_control(13.5, Weight::MEDIUM, self.theme.ink), scale)
+                .measure(
+                    "Test",
+                    &sans_control(13.5, Weight::MEDIUM, self.theme.ink),
+                    scale,
+                )
                 .width;
         let new_w = 2.0
             + 30.0
@@ -1620,7 +1665,11 @@ impl Ui {
             + 8.0
             + self
                 .text
-                .measure("New reminder", &sans_control(13.5, Weight::MEDIUM, self.theme.ink), scale)
+                .measure(
+                    "New reminder",
+                    &sans_control(13.5, Weight::MEDIUM, self.theme.ink),
+                    scale,
+                )
                 .width;
         let search_w = if stacked {
             (header_w - 18.0 - test_w - new_w).max(0.0)
@@ -1660,7 +1709,11 @@ impl Ui {
         let tabs_top0 = queue_top0 + 71.5 + 22.0;
         // `.bulk` is 49px tall (9+9 padding, 29px button, 2px border) and has a
         // 12px bottom margin; it only exists while something is selected.
-        let bulk_h = if self.selected.is_empty() { 0.0 } else { 49.0 + 12.0 };
+        let bulk_h = if self.selected.is_empty() {
+            0.0
+        } else {
+            49.0 + 12.0
+        };
         let cards_top0 = tabs_top0 + 36.0 + 14.0 + bulk_h;
         let tail_h = cards_top0 - scroll_y;
 
@@ -1725,8 +1778,12 @@ impl Ui {
 
         let col_w = (content_w - 4.0 * stat_gap) / 5.0;
         for i in 0..5 {
-            l.stats
-                .push(R::new(content_x + i as f32 * (col_w + stat_gap), stats_top, col_w, stat_h));
+            l.stats.push(R::new(
+                content_x + i as f32 * (col_w + stat_gap),
+                stats_top,
+                col_w,
+                stat_h,
+            ));
         }
 
         l.queue = R::new(content_x, queue_top, content_w, 71.5);
@@ -1734,11 +1791,26 @@ impl Ui {
         let mut sum_bw = 0.0;
         let mut sx = content_x + 4.0;
         for tab in Tab::ALL {
-            let lw = self.text.measure(tab.label(), &sans_control(13.0, Weight::NORMAL, self.theme.muted), scale).width;
+            let lw = self
+                .text
+                .measure(
+                    tab.label(),
+                    &sans_control(13.0, Weight::NORMAL, self.theme.muted),
+                    scale,
+                )
+                .width;
             let count = self.count_for(tab, now).to_string();
-            let cw2 = self.text.measure(&count, &sans_control(11.0, Weight::NORMAL, self.theme.faint), scale).width;
+            let cw2 = self
+                .text
+                .measure(
+                    &count,
+                    &sans_control(11.0, Weight::NORMAL, self.theme.faint),
+                    scale,
+                )
+                .width;
             let bw = 22.0 + lw + 6.0 + cw2;
-            l.tab_rects.push((tab, R::new(sx, tabs_top + 4.0, bw, 28.0)));
+            l.tab_rects
+                .push((tab, R::new(sx, tabs_top + 4.0, bw, 28.0)));
             sx += bw + 2.0;
             sum_bw += bw;
         }
@@ -1749,7 +1821,11 @@ impl Ui {
             + 5.0
             + self
                 .text
-                .measure(fold_label, &sans_control(13.0, Weight::NORMAL, self.theme.muted), scale)
+                .measure(
+                    fold_label,
+                    &sans_control(13.0, Weight::NORMAL, self.theme.muted),
+                    scale,
+                )
                 .width;
         l.fold = R::new(
             content_x + content_w - fold_w,
@@ -1782,7 +1858,11 @@ impl Ui {
                 .measure(&label, &sans(13.0, Weight::NORMAL, self.theme.ink), scale)
                 .width;
             let mut bx = bar.x + 1.0 + 12.0 + label_w + 9.0;
-            let del = if self.bulk_armed { "Confirm delete" } else { "Delete" };
+            let del = if self.bulk_armed {
+                "Confirm delete"
+            } else {
+                "Delete"
+            };
             for (action, text) in [
                 (Action::BulkDone, "Done"),
                 (Action::BulkSnooze, "Snooze 10m"),
@@ -1802,7 +1882,11 @@ impl Ui {
             }
             let clear_w = self
                 .text
-                .measure("Clear", &sans_control(13.0, Weight::NORMAL, self.theme.muted), scale)
+                .measure(
+                    "Clear",
+                    &sans_control(13.0, Weight::NORMAL, self.theme.muted),
+                    scale,
+                )
                 .width;
             l.bulk_buttons
                 .push((Action::BulkClear, R::new(bx, row_y, clear_w, 29.0)));
@@ -1834,7 +1918,9 @@ impl Ui {
 
         if max_scroll > 0.0 {
             let track = 12.0;
-            let th = (l.scroll.h * l.scroll.h / content_h).max(24.0).min(l.scroll.h);
+            let th = (l.scroll.h * l.scroll.h / content_h)
+                .max(24.0)
+                .min(l.scroll.h);
             let ty = l.scroll.y + scroll / max_scroll * (l.scroll.h - th);
             l.thumb = Some(R::new(l.scroll.right() - track, ty, track, th));
         }
@@ -1859,17 +1945,16 @@ impl Ui {
         let style = sans(13.0, Weight::NORMAL, t.ink).line_height(1.5);
         let link = sans(13.0, Weight::NORMAL, t.muted).line_height(1.5);
         let max_w = w * 0.8;
-        let tw = self.text.measure(&text, &style, scale).width.min(max_w - 90.0);
+        let tw = self
+            .text
+            .measure(&text, &style, scale)
+            .width
+            .min(max_w - 90.0);
         let dw = self.text.measure("Dismiss", &link, scale).width;
         let card_w = (tw + 16.0 + dw + 28.0).min(max_w);
         let card_h = 19.5 + 22.0 + 2.0;
         let card = R::new((w - card_w) / 2.0, h - 22.0 - card_h, card_w, card_h);
-        let dismiss = R::new(
-            card.right() - 14.0 - dw,
-            card.y + 12.0,
-            dw,
-            19.5,
-        );
+        let dismiss = R::new(card.right() - 14.0 - dw, card.y + 12.0, dw, 19.5);
         Some((card, dismiss))
     }
     ///
@@ -1877,6 +1962,7 @@ impl Ui {
     ///
     /// The whole page is one scroll container, so `.top` is indented by its own
     /// 32px padding and scrolls with the form.
+    #[allow(clippy::too_many_arguments)] // CSS layout inputs.
     fn layout_settings(
         &mut self,
         main_x: f32,
@@ -1981,7 +2067,10 @@ impl Ui {
         y += 36.0 + form_gap;
 
         if let Some(err) = &self.settings_form.error {
-            let hh = self.text.measure(err, &sans(13.0, Weight::NORMAL, t.muted), scale).height;
+            let hh = self
+                .text
+                .measure(err, &sans(13.0, Weight::NORMAL, t.muted), scale)
+                .height;
             s.error = Some(R::new(form_x, y, form_w, hh.max(19.5)));
             y += hh.max(19.5) + form_gap;
         }
@@ -2009,7 +2098,15 @@ impl Ui {
     }
 
     /// `ReminderDialog.vue`: 440px modal, 24px padding, 14px row gap.
-    fn layout_dialog(&mut self, d: &Dialog, w: f32, h: f32, scale: f32, now: DateTime<Local>, stacked: bool) -> DialogLayout {
+    fn layout_dialog(
+        &mut self,
+        d: &Dialog,
+        w: f32,
+        h: f32,
+        scale: f32,
+        now: DateTime<Local>,
+        stacked: bool,
+    ) -> DialogLayout {
         let t = self.theme;
         let pw = if stacked {
             w * 0.94
@@ -2028,9 +2125,22 @@ impl Ui {
         let check_h = 20.25;
         let gap = 14.0;
 
-        let mut ch: f32 = head_h + gap + spinner_h + gap + summary_h + gap
-            + row_h + gap + desc_h + gap + row_h + gap + row_h + gap
-            + check_h + gap;
+        let mut ch: f32 = head_h
+            + gap
+            + spinner_h
+            + gap
+            + summary_h
+            + gap
+            + row_h
+            + gap
+            + desc_h
+            + gap
+            + row_h
+            + gap
+            + row_h
+            + gap
+            + check_h
+            + gap;
         if d.repeat {
             ch += 36.0 + gap;
         }
@@ -2063,7 +2173,11 @@ impl Ui {
                 .text
                 .measure(label, &sans_control(12.0, Weight::MEDIUM, t.red), scale)
                 .width;
-            let bw = if d.armed { 9.0 + 16.0 + 6.0 + tw + 9.0 } else { 30.0 };
+            let bw = if d.armed {
+                9.0 + 16.0 + 6.0 + tw + 9.0
+            } else {
+                30.0
+            };
             dl.del = Some(R::new(ox + cw - bw, y + 4.5, bw, 30.0));
         }
         y += head_h + gap;
@@ -2141,7 +2255,8 @@ impl Ui {
         if d.repeat {
             let dw = (cw - 6.0 * 6.0) / 7.0;
             for i in 0..7 {
-                dl.days.push(R::new(ox + i as f32 * (dw + 6.0), y, dw, 36.0));
+                dl.days
+                    .push(R::new(ox + i as f32 * (dw + 6.0), y, dw, 36.0));
             }
             y += 36.0 + gap;
         }
@@ -2169,7 +2284,12 @@ impl Ui {
             let menu = R::new(anchor.x, top.min(inner.bottom() - mh - 4.0), anchor.w, mh);
             let mut rects = Vec::with_capacity(items);
             for i in 0..items {
-                rects.push(R::new(menu.x + 4.0, menu.y + 4.0 + i as f32 * 32.0, menu.w - 8.0, 32.0));
+                rects.push(R::new(
+                    menu.x + 4.0,
+                    menu.y + 4.0 + i as f32 * 32.0,
+                    menu.w - 8.0,
+                    32.0,
+                ));
             }
             dl.menu = Some((menu, rects));
             dl.menu_kind = k as u8;
@@ -2192,9 +2312,7 @@ impl Ui {
             if cy + hcal > dl.panel.bottom() - 8.0 {
                 cy = field.y - 6.0 - hcal;
             }
-            let y = cy
-                .max(dl.panel.y + 8.0)
-                .min(dl.panel.bottom() - 8.0 - hcal);
+            let y = cy.max(dl.panel.y + 8.0).min(dl.panel.bottom() - 8.0 - hcal);
             let panel = R::new(x.round(), y.round(), wcal, hcal);
             let inner_x = panel.x + pad;
             let head_y = panel.y + pad;
@@ -2253,13 +2371,9 @@ impl Ui {
                         return false;
                     }
                 }
-                if !needle.is_empty()
-                    && !r.message.to_lowercase().contains(&needle)
-                    && !r.tags.iter().any(|t| t.to_lowercase().contains(&needle))
-                {
-                    return false;
-                }
-                true
+                needle.is_empty()
+                    || r.message.to_lowercase().contains(&needle)
+                    || r.tags.iter().any(|t| t.to_lowercase().contains(&needle))
             })
             .collect();
         if self.tab == Tab::Done {
@@ -2283,6 +2397,7 @@ impl Ui {
     }
 
     /// `.cards { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)) }`
+    #[allow(clippy::too_many_arguments)] // CSS layout inputs and shared row context.
     fn layout_cards(
         &mut self,
         x: f32,
@@ -2311,9 +2426,9 @@ impl Ui {
         while i < idxs.len() {
             let end = (i + cols).min(idxs.len());
             let mut row: Vec<(Card, f32)> = Vec::with_capacity(end - i);
-            for k in i..end {
+            for (k, idx) in idxs.iter().enumerate().take(end).skip(i) {
                 let cx = x + (k - i) as f32 * (col_w + gap);
-                let (card, h) = self.layout_card(idxs[k], cx, 0.0, col_w, compact, now, scale);
+                let (card, h) = self.layout_card(*idx, cx, 0.0, col_w, compact, now, scale);
                 row.push((card, h));
             }
             let row_h = row.iter().fold(0.0f32, |m, (_, h)| m.max(*h));
@@ -2329,6 +2444,7 @@ impl Ui {
     }
 
     /// Lays out one `.card`, including every child row, from the CSS box model.
+    #[allow(clippy::too_many_arguments)] // Mirrors the CSS box model inputs.
     fn layout_card(
         &mut self,
         idx: usize,
@@ -2417,8 +2533,9 @@ impl Ui {
                     .weight(Weight::MEDIUM)
                     .tracking_px(0.11)
                     .line_height(1.5),
-                _ => body(11.5, Weight::NORMAL, if hot { t.blue } else { t.muted })
-                    .line_height(1.5),
+                _ => {
+                    body(11.5, Weight::NORMAL, if hot { t.blue } else { t.muted }).line_height(1.5)
+                }
             };
             let tw = self.text.measure(&text, &style, scale).width;
             let icon_w = if icon { 17.0 } else { 0.0 };
@@ -2428,7 +2545,11 @@ impl Ui {
                 chip_x = cx;
                 row_h = 0.0;
             }
-            let h_item = if matches!(kind, ChipKind::Pill) { 24.5 } else { 25.25 };
+            let h_item = if matches!(kind, ChipKind::Pill) {
+                24.5
+            } else {
+                25.25
+            };
             chips.push(Chip {
                 rect: R::new(chip_x, row_y + (25.25 - h_item) / 2.0, item_w, h_item),
                 kind,
@@ -2449,7 +2570,14 @@ impl Ui {
             let rect = R::new(cx, yy, cw, 60.75);
             let cell_w = (cw - 6.0) / 3.0;
             let cells = (0..3)
-                .map(|i| R::new(cx + 2.0 + i as f32 * (cell_w + 1.0), yy + 2.0, cell_w, 56.75))
+                .map(|i| {
+                    R::new(
+                        cx + 2.0 + i as f32 * (cell_w + 1.0),
+                        yy + 2.0,
+                        cell_w,
+                        56.75,
+                    )
+                })
                 .collect();
             yy += 60.75 + 12.0;
             (Some(rect), cells)
@@ -2460,7 +2588,11 @@ impl Ui {
             (None, None, String::new(), false)
         } else {
             let none = r.description.is_empty();
-            let text = if none { "No description".to_string() } else { r.description.clone() };
+            let text = if none {
+                "No description".to_string()
+            } else {
+                r.description.clone()
+            };
             let style = body(13.0, Weight::NORMAL, if none { t.faint } else { t.muted })
                 .line_height(1.55)
                 .wrap(true)
@@ -2634,7 +2766,14 @@ impl Ui {
             if settings_active {
                 c.fill_rr(l.nav_settings, 9.0, t.select);
             }
-            self.nav_row(c, l.nav_settings, "sliders", "Settings", None, settings_active);
+            self.nav_row(
+                c,
+                l.nav_settings,
+                "sliders",
+                "Settings",
+                None,
+                settings_active,
+            );
 
             for (name, r) in &l.tags {
                 let on = hover == Some(Action::Tag(name.clone()));
@@ -2669,14 +2808,25 @@ impl Ui {
         if settings_active {
             c.fill_rr(l.nav_settings, 9.0, t.select);
         }
-        self.nav_row(c, l.nav_settings, "sliders", "Settings", None, settings_active);
+        self.nav_row(
+            c,
+            l.nav_settings,
+            "sliders",
+            "Settings",
+            None,
+            settings_active,
+        );
 
         if !l.tags.is_empty() {
             let label_style = sans(10.5, Weight::MEDIUM, t.faint).tracking(0.12);
             let label_y = l.nav_settings.bottom() + 2.0 + 22.0;
             self.text.draw(c, 12.0 + 9.0, label_y, "TAGS", &label_style);
             for (name, r) in &l.tags {
-                let count = self.reminders.iter().filter(|x| x.tags.contains(name)).count();
+                let count = self
+                    .reminders
+                    .iter()
+                    .filter(|x| x.tags.contains(name))
+                    .count();
                 let on = hover == Some(Action::Tag(name.clone()));
                 if on {
                     c.fill_rr(*r, 9.0, t.hover);
@@ -2687,16 +2837,25 @@ impl Ui {
 
         if let (Some(r), Some(next)) = (
             l.next_block,
-            self.reminders.iter().filter(|r| !r.fired).min_by_key(|r| r.due),
+            self.reminders
+                .iter()
+                .filter(|r| !r.fired)
+                .min_by_key(|r| r.due),
         ) {
             c.hline(r.x + 10.0, r.y, r.w - 20.0, t.line);
             let label = sans(10.5, Weight::NORMAL, t.faint).tracking(0.12);
-            self.text.draw(c, r.x + 10.0, r.y + 1.0 + 14.0, "NEXT REMINDER", &label);
+            self.text
+                .draw(c, r.x + 10.0, r.y + 1.0 + 14.0, "NEXT REMINDER", &label);
             let msg = sans(13.0, Weight::MEDIUM, t.ink)
                 .ellipsis(true)
                 .max_width(r.w - 20.0);
-            self.text
-                .draw(c, r.x + 10.0, r.y + 1.0 + 14.0 + 15.75 + 3.0, &next.message, &msg);
+            self.text.draw(
+                c,
+                r.x + 10.0,
+                r.y + 1.0 + 14.0 + 15.75 + 3.0,
+                &next.message,
+                &msg,
+            );
             let rel_style = sans(12.0, Weight::NORMAL, t.muted);
             self.text.draw(
                 c,
@@ -2719,7 +2878,14 @@ impl Ui {
     ) {
         let t = self.theme;
         let color = if active { t.ink } else { t.muted };
-        icons::draw(c, icon, r.x + 9.0, r.center_y() - 7.5, 15.0, fade(color, 0.85));
+        icons::draw(
+            c,
+            icon,
+            r.x + 9.0,
+            r.center_y() - 7.5,
+            15.0,
+            fade(color, 0.85),
+        );
         let style = sans_control(13.5, Weight(450), color);
         self.text.draw(
             c,
@@ -2761,7 +2927,12 @@ impl Ui {
         let t = self.theme;
         let search_hot = self.hover == Some(Action::Search);
         if self.search_focus {
-            let outer = R::new(l.search.x - 3.0, l.search.y - 3.0, l.search.w + 6.0, l.search.h + 6.0);
+            let outer = R::new(
+                l.search.x - 3.0,
+                l.search.y - 3.0,
+                l.search.w + 6.0,
+                l.search.h + 6.0,
+            );
             c.fill_ring_rr(
                 snapped(outer, c.scale),
                 15.0,
@@ -2805,11 +2976,33 @@ impl Ui {
             c.fill(R::new(text_x + w, l.search.y + 9.0, 1.0, 18.0), t.ink);
         }
 
-        self.button(c, l.btn_test, "bell", "Test", false, self.hover == Some(Action::Test));
-        self.button(c, l.btn_new, "plus", "New reminder", true, self.hover == Some(Action::New));
+        self.button(
+            c,
+            l.btn_test,
+            "bell",
+            "Test",
+            false,
+            self.hover == Some(Action::Test),
+        );
+        self.button(
+            c,
+            l.btn_new,
+            "plus",
+            "New reminder",
+            true,
+            self.hover == Some(Action::New),
+        );
     }
 
-    fn button(&mut self, c: &mut Canvas, r: R, icon: &str, label: &str, primary: bool, hovered: bool) {
+    fn button(
+        &mut self,
+        c: &mut Canvas,
+        r: R,
+        icon: &str,
+        label: &str,
+        primary: bool,
+        hovered: bool,
+    ) {
         let t = self.theme;
         if primary {
             let (top, bottom) = if hovered {
@@ -2822,7 +3015,14 @@ impl Ui {
             } else {
                 (26.0, -16.0, rgba(47, 124, 246, 0.85))
             };
-            c.drop_shadow(r, 0.0, if hovered { 14.0 } else { 12.0 }, blur, spread, glow);
+            c.drop_shadow(
+                r,
+                0.0,
+                if hovered { 14.0 } else { 12.0 },
+                blur,
+                spread,
+                glow,
+            );
             let sr = snapped(r, c.scale);
             c.fill_rr_vgrad(sr, 12.0, top, bottom);
             c.fill_ring_rr(
@@ -2830,7 +3030,11 @@ impl Ui {
                 12.0,
                 sr.inset(1.0),
                 11.0,
-                if hovered { rgba(150, 195, 255, 0.7) } else { t.primary_border() },
+                if hovered {
+                    rgba(150, 195, 255, 0.7)
+                } else {
+                    t.primary_border()
+                },
             );
             c.fill(
                 R::new(sr.x + 12.0, sr.y + 1.0, sr.w - 24.0, 1.0),
@@ -2872,14 +3076,7 @@ impl Ui {
                 },
             )
         } else {
-            (
-                t.ink,
-                if hovered {
-                    t.wash(0.22)
-                } else {
-                    t.line_strong
-                },
-            )
+            (t.ink, if hovered { t.wash(0.22) } else { t.line_strong })
         };
         let bg = if hovered {
             if danger {
@@ -2892,14 +3089,8 @@ impl Ui {
         };
         boxed(c, r, 9.0, bg, border);
         let style = sans_control(12.5, Weight::MEDIUM, fg).line_height(1.5);
-        self.text.draw_center(
-            c,
-            r.x,
-            r.w,
-            r.y + (29.0 - 18.75) / 2.0,
-            label,
-            &style,
-        );
+        self.text
+            .draw_center(c, r.x, r.w, r.y + (29.0 - 18.75) / 2.0, label, &style);
     }
 
     // ---------------------------------------------------------------- content
@@ -2909,7 +3100,11 @@ impl Ui {
         let s = self.stats(now);
         let compact = l.compact_stats;
 
-        let next = self.reminders.iter().filter(|r| !r.fired).min_by_key(|r| r.due);
+        let next = self
+            .reminders
+            .iter()
+            .filter(|r| !r.fired)
+            .min_by_key(|r| r.due);
         let next_in = match next {
             Some(r) => rel(r.due, now)
                 .trim_start_matches("in ")
@@ -2918,14 +3113,44 @@ impl Ui {
             None => "—".to_string(),
         };
         let next_late = next.is_some_and(|r| r.due < now);
-        let next_sub = next.map(|r| r.message.clone()).unwrap_or_else(|| "Nothing scheduled".into());
-        let next_label = if next_late { "Next up · overdue" } else { "Next up" };
+        let next_sub = next
+            .map(|r| r.message.clone())
+            .unwrap_or_else(|| "Nothing scheduled".into());
+        let next_label = if next_late {
+            "Next up · overdue"
+        } else {
+            "Next up"
+        };
 
         let values: [(&str, String, &str, String, bool); 5] = [
-            ("layers", s.active.to_string(), "Active reminders", format!("{} in total", s.total), false),
-            ("clock", s.today.to_string(), "Due today", "still ahead".to_string(), false),
-            ("alert", s.overdue.to_string(), "Overdue", "needs attention".to_string(), s.overdue > 0),
-            ("repeat", s.repeating.to_string(), "Repeating", "recurring schedules".to_string(), false),
+            (
+                "layers",
+                s.active.to_string(),
+                "Active reminders",
+                format!("{} in total", s.total),
+                false,
+            ),
+            (
+                "clock",
+                s.today.to_string(),
+                "Due today",
+                "still ahead".to_string(),
+                false,
+            ),
+            (
+                "alert",
+                s.overdue.to_string(),
+                "Overdue",
+                "needs attention".to_string(),
+                s.overdue > 0,
+            ),
+            (
+                "repeat",
+                s.repeating.to_string(),
+                "Repeating",
+                "recurring schedules".to_string(),
+                false,
+            ),
             ("bell", next_in, next_label, next_sub, false),
         ];
 
@@ -2933,10 +3158,7 @@ impl Ui {
             panel(c, &t, *r, if compact { 12.0 } else { 16.0 });
             let (icon, value, label, sub, red) = &values[i];
             let (ic, tx) = if compact {
-                (
-                    R::new(r.x + 13.0, r.y + 13.0, 26.0, 26.0),
-                    r.x + 13.0,
-                )
+                (R::new(r.x + 13.0, r.y + 13.0, 26.0, 26.0), r.x + 13.0)
             } else {
                 (
                     R::new(r.x + 17.0, r.y + 19.0, 34.0, 34.0),
@@ -2944,7 +3166,11 @@ impl Ui {
                 )
             };
             let ibg = if *red { t.red_bg } else { t.wash(0.035) };
-            let iborder = if *red { rgba(255, 120, 125, 0.25) } else { t.line };
+            let iborder = if *red {
+                rgba(255, 120, 125, 0.25)
+            } else {
+                t.line
+            };
             boxed(c, ic, if compact { 8.0 } else { 10.0 }, ibg, iborder);
             let isz = if compact { 13.0 } else { 15.0 };
             icons::draw(
@@ -3023,7 +3249,10 @@ impl Ui {
             } else {
                 c.circle(dot.x + 3.0, dot.y + 3.0, 3.0, *color);
             }
-            let lw = self.text.measure(&format!("{label} "), &lstyle, c.scale).width;
+            let lw = self
+                .text
+                .measure(&format!("{label} "), &lstyle, c.scale)
+                .width;
             self.text.draw(c, x + 12.0, ly, label, &lstyle);
             self.text
                 .draw(c, x + 12.0 + lw, ly, &n.to_string(), &bstyle);
@@ -3074,16 +3303,18 @@ impl Ui {
             let sr = snapped(*r, c.scale);
             if on {
                 c.fill_rr(sr, 9.0, t.wash(0.085));
-                c.fill(
-                    R::new(sr.x + 9.0, sr.y, sr.w - 18.0, 1.0),
-                    t.wash(0.08),
-                );
+                c.fill(R::new(sr.x + 9.0, sr.y, sr.w - 18.0, 1.0), t.wash(0.08));
             }
             let color = if on { t.ink } else { t.muted };
             let style = sans_control(13.0, Weight::NORMAL, color).line_height(1.5);
             let m = self.text.measure(tab.label(), &style, c.scale);
-            self.text
-                .draw(c, r.x + 11.0, r.y + (28.0 - 19.5) / 2.0, tab.label(), &style);
+            self.text.draw(
+                c,
+                r.x + 11.0,
+                r.y + (28.0 - 19.5) / 2.0,
+                tab.label(),
+                &style,
+            );
             let cs = sans_control(11.0, Weight::NORMAL, t.faint).line_height(1.5);
             let n = self.count_for(*tab, now);
             self.text.draw(
@@ -3104,7 +3335,8 @@ impl Ui {
             let style = sans_control(11.5, Weight::NORMAL, fg).line_height(1.5);
             let hash = format!("#{tag}");
             let tw = self.text.measure(&hash, &style, c.scale).width;
-            self.text.draw(c, chip.x + 10.0, chip.y + 4.0, &hash, &style);
+            self.text
+                .draw(c, chip.x + 10.0, chip.y + 4.0, &hash, &style);
             self.text
                 .draw(c, chip.x + 10.0 + tw + 5.0, chip.y + 4.0, "\u{d7}", &style);
         }
@@ -3119,14 +3351,20 @@ impl Ui {
             t.faint,
         );
         let fold_style = sans_control(13.0, Weight::NORMAL, t.muted).line_height(1.5);
-        self.text.draw(c, l.fold.x + 21.0, l.fold.y, fold_label, &fold_style);
+        self.text
+            .draw(c, l.fold.x + 21.0, l.fold.y, fold_label, &fold_style);
 
         if let Some(bar) = l.bulk {
             boxed(c, bar, 12.0, t.wash(0.035), t.line);
             let label = format!("{} selected", self.selected.len());
             let lstyle = sans(13.0, Weight::NORMAL, t.ink).line_height(1.5);
-            self.text
-                .draw(c, bar.x + 13.0, bar.y + 10.0 + (29.0 - 19.5) / 2.0, &label, &lstyle);
+            self.text.draw(
+                c,
+                bar.x + 13.0,
+                bar.y + 10.0 + (29.0 - 19.5) / 2.0,
+                &label,
+                &lstyle,
+            );
             for (action, r) in &l.bulk_buttons {
                 match action {
                     Action::BulkClear => {
@@ -3136,13 +3374,8 @@ impl Ui {
                             t.muted
                         };
                         let style = sans_control(13.0, Weight::NORMAL, color).line_height(1.5);
-                        self.text.draw(
-                            c,
-                            r.x,
-                            r.y + (29.0 - 19.5) / 2.0,
-                            "Clear",
-                            &style,
-                        );
+                        self.text
+                            .draw(c, r.x, r.y + (29.0 - 19.5) / 2.0, "Clear", &style);
                     }
                     Action::BulkDelete => {
                         let armed = self.bulk_armed;
@@ -3219,7 +3452,9 @@ impl Ui {
         let px1 = (card.rect.right() * scale).ceil();
         let py1 = (card.rect.bottom() * scale).ceil();
         let (w, h) = ((px1 - px0) as u32, (py1 - py0) as u32);
-        let Some(mut off) = Canvas::new(w, h, scale) else { return };
+        let Some(mut off) = Canvas::new(w, h, scale) else {
+            return;
+        };
         card.shift(-px0 / scale, -py0 / scale);
         self.paint_card(&mut off, &card, hovered);
         c.blit_alpha(&off.pixmap, px0 as i32, py0 as i32, 0.62);
@@ -3282,13 +3517,7 @@ impl Ui {
                 c.stroke_path(&path, 1.6, Color::WHITE);
             }
         } else {
-            boxed(
-                c,
-                card.check,
-                5.0,
-                t.wash(0.03),
-                t.wash(0.24),
-            );
+            boxed(c, card.check, 5.0, t.wash(0.03), t.wash(0.24));
         }
 
         // Title.
@@ -3302,7 +3531,13 @@ impl Ui {
         .line_height(1.5)
         .ellipsis(true)
         .max_width(card.title.w);
-        self.text.draw(c, card.title.x, card.title.y, &card.title_text, &title_style);
+        self.text.draw(
+            c,
+            card.title.x,
+            card.title.y,
+            &card.title_text,
+            &title_style,
+        );
 
         // Chips.
         for chip in &card.chips {
@@ -3311,24 +3546,27 @@ impl Ui {
                 ChipKind::Pill => {
                     let (bg, line, fg) = match card.status {
                         Status::Done => (t.wash(0.03), t.line, t.muted),
-                        Status::Overdue => {
-                            (t.red_bg, rgba(255, 143, 147, 0.24), t.red)
-                        }
-                        Status::Upcoming => {
-                            (
-                                t.wash(0.045),
-                                t.wash(0.1),
-                                if t.dark { rgb(0xd2d4d5) } else { t.ink },
-                            )
-                        }
+                        Status::Overdue => (t.red_bg, rgba(255, 143, 147, 0.24), t.red),
+                        Status::Upcoming => (
+                            t.wash(0.045),
+                            t.wash(0.1),
+                            if t.dark { rgb(0xd2d4d5) } else { t.ink },
+                        ),
                     };
                     c.fill_rr(cr, cr.h / 2.0, bg);
-                    c.fill_ring_rr(cr, cr.h / 2.0, cr.inset(1.0), (cr.h / 2.0 - 1.0).max(0.0), line);
+                    c.fill_ring_rr(
+                        cr,
+                        cr.h / 2.0,
+                        cr.inset(1.0),
+                        (cr.h / 2.0 - 1.0).max(0.0),
+                        line,
+                    );
                     let style = TextStyle::new(Family::Name(SANS_NAME), 11.0, fg)
                         .weight(Weight::MEDIUM)
                         .tracking_px(0.11)
                         .line_height(1.5);
-                    self.text.draw(c, chip.rect.x + 10.0, chip.rect.y + 4.0, &chip.text, &style);
+                    self.text
+                        .draw(c, chip.rect.x + 10.0, chip.rect.y + 4.0, &chip.text, &style);
                 }
                 _ => {
                     let (bg, line, fg) = if chip.hot {
@@ -3386,7 +3624,11 @@ impl Ui {
                     .draw_center(c, cell.x + 8.0, cell.w - 16.0, cell.y + 10.0, l, &label);
                 let mut vs = value;
                 vs.color = if i == 1 {
-                    if card.overdue { t.red } else { t.blue }
+                    if card.overdue {
+                        t.red
+                    } else {
+                        t.blue
+                    }
                 } else {
                     t.ink
                 };
@@ -3473,7 +3715,8 @@ impl Ui {
 
         let legend = serif(22.0, t.ink).line_height(1.5).tracking_px(-0.22);
         for (i, text) in ["Defaults", "Notifications", "System"].iter().enumerate() {
-            self.text.draw(c, s.legend[i].x, s.legend[i].y, text, &legend);
+            self.text
+                .draw(c, s.legend[i].x, s.legend[i].y, text, &legend);
         }
 
         let label = sans(13.0, Weight::NORMAL, t.muted).line_height(1.5);
@@ -3488,15 +3731,11 @@ impl Ui {
             self.text.draw(c, s.label[i].x, s.label[i].y, text, &label);
         }
 
-        for i in 0..3 {
-            let value = match i {
-                0 => &f.snooze,
-                1 => &f.time,
-                _ => &f.poll,
-            };
+        let inputs = [&f.snooze, &f.time, &f.poll];
+        for (i, (field, value)) in s.field.iter().zip(inputs).enumerate() {
             self.field(
                 c,
-                s.field[i],
+                *field,
                 f.focus == Some(i),
                 &value.text,
                 Some(value.caret),
@@ -3544,7 +3783,13 @@ impl Ui {
 
         if let Some(err) = s.error {
             let style = sans(13.0, Weight::NORMAL, t.red).line_height(1.5);
-            self.text.draw(c, err.x, err.y, &f.error.clone().unwrap_or_default(), &style);
+            self.text.draw(
+                c,
+                err.x,
+                err.y,
+                &f.error.clone().unwrap_or_default(),
+                &style,
+            );
         }
 
         self.primary_button(c, s.save, "Save", self.hover == Some(Action::SetSave));
@@ -3561,6 +3806,7 @@ impl Ui {
     }
 
     /// A `.field`: 38px, radius 10, 12px inline padding, optional caret.
+    #[allow(clippy::too_many_arguments)] // Drawing parameters mirror the CSS field.
     fn field(
         &mut self,
         c: &mut Canvas,
@@ -3703,7 +3949,11 @@ impl Ui {
             }
             let style = sans_control(
                 12.5,
-                if is_sel { Weight::MEDIUM } else { Weight::NORMAL },
+                if is_sel {
+                    Weight::MEDIUM
+                } else {
+                    Weight::NORMAL
+                },
                 if is_sel { rgb(0xffffff) } else { t.ink },
             );
             let text = day.to_string();
@@ -3721,22 +3971,13 @@ impl Ui {
                 let sr = snapped(*r, c.scale);
                 c.fill_rr(sr, 7.0, t.hover);
             }
-            let style = sans_control(
-                12.0,
-                Weight::MEDIUM,
-                if hovered { t.ink } else { t.blue },
-            );
-            self.text.draw_center(
-                c,
-                r.x,
-                r.w,
-                r.y + (r.h - 18.0) / 2.0,
-                label,
-                &style,
-            );
+            let style = sans_control(12.0, Weight::MEDIUM, if hovered { t.ink } else { t.blue });
+            self.text
+                .draw_center(c, r.x, r.w, r.y + (r.h - 18.0) / 2.0, label, &style);
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // Drawing parameters mirror the CSS textarea.
     fn textarea(
         &mut self,
         c: &mut Canvas,
@@ -3798,11 +4039,7 @@ impl Ui {
     fn checkbox(&mut self, c: &mut Canvas, r: R, checked: bool) {
         let t = self.theme;
         let sr = snapped(r, c.scale);
-        c.fill_rr(
-            sr,
-            5.0,
-            if checked { t.brand } else { t.wash(0.03) },
-        );
+        c.fill_rr(sr, 5.0, if checked { t.brand } else { t.wash(0.03) });
         c.fill_ring_rr(
             sr,
             5.0,
@@ -3813,7 +4050,8 @@ impl Ui {
         if checked {
             // `border-left/bottom` 1.6px on a 7x4 box rotated -45deg.
             let (cx, cy) = (r.x + 7.5, r.y + 8.0);
-            let (dx, dy) = (0.707_106_8, 0.707_106_8);
+            let d = std::f32::consts::FRAC_1_SQRT_2;
+            let (dx, dy) = (d, d);
             let mut pb = PathBuilder::new();
             pb.move_to(cx - 3.5 * dx + 2.0 * dy, cy - 3.5 * dy - 2.0 * dx);
             pb.line_to(cx - 0.5 * dx, cy - 0.5 * dy);
@@ -3852,7 +4090,14 @@ impl Ui {
             (t.primary_top(), t.primary_bottom())
         };
         let (blur, glow) = if hovered { (30.0, 0.9) } else { (26.0, 0.85) };
-        c.drop_shadow(r, 0.0, if hovered { 14.0 } else { 12.0 }, blur, -16.0, rgba(47, 124, 246, glow));
+        c.drop_shadow(
+            r,
+            0.0,
+            if hovered { 14.0 } else { 12.0 },
+            blur,
+            -16.0,
+            rgba(47, 124, 246, glow),
+        );
         let sr = snapped(r, c.scale);
         c.fill_rr_vgrad(sr, 12.0, top, bottom);
         c.fill_ring_rr(
@@ -3860,7 +4105,11 @@ impl Ui {
             12.0,
             sr.inset(1.0),
             11.0,
-            if hovered { rgba(150, 195, 255, 0.7) } else { t.primary_border() },
+            if hovered {
+                rgba(150, 195, 255, 0.7)
+            } else {
+                t.primary_border()
+            },
         );
         c.fill(
             R::new(sr.x + 12.0, sr.y + 1.0, sr.w - 24.0, 1.0),
@@ -3880,7 +4129,9 @@ impl Ui {
     // ---------------------------------------------------------------- dialog
 
     fn draw_dialog(&mut self, c: &mut Canvas, l: &Layout, now: DateTime<Local>) {
-        let (Some(dlg), Some(dl)) = (self.dialog.clone(), l.dialog.clone()) else { return };
+        let (Some(dlg), Some(dl)) = (self.dialog.clone(), l.dialog.clone()) else {
+            return;
+        };
         let t = self.theme;
 
         // Backdrop: `blur(6px)` then rgba(0,0,0,0.66). The page behind the
@@ -3888,9 +4139,11 @@ impl Ui {
         // 70px shadow is static too, so it is baked into the same cache: a
         // full-canvas Gaussian would otherwise cost more than the rest of the
         // dialog every frame.
-        let stale = self.dialog_bg.as_ref().map_or(true, |p| {
-            p.width() != c.width() || p.height() != c.height()
-        }) || self.dialog_bg_panel != Some(dl.panel);
+        let stale = self
+            .dialog_bg
+            .as_ref()
+            .is_none_or(|p| p.width() != c.width() || p.height() != c.height())
+            || self.dialog_bg_panel != Some(dl.panel);
         if stale {
             let mut bg = Canvas::from_pixmap(crate::gfx::blur(&c.pixmap, 7), c.scale);
             bg.dim(0.66);
@@ -3939,8 +4192,14 @@ impl Ui {
         }
 
         // -------------------------------------------------------------- head
-        let title = if dlg.editing.is_some() { "Edit reminder" } else { "New reminder" };
-        let h2 = serif(26.0, t.ink).line_height(39.0 / 26.0).tracking_px(-0.39);
+        let title = if dlg.editing.is_some() {
+            "Edit reminder"
+        } else {
+            "New reminder"
+        };
+        let h2 = serif(26.0, t.ink)
+            .line_height(39.0 / 26.0)
+            .tracking_px(-0.39);
         self.text.draw(c, dl.h2.x, dl.h2.y, title, &h2);
 
         if let Some(r) = dl.del {
@@ -3949,7 +4208,14 @@ impl Ui {
             if dlg.armed {
                 c.fill_rr(sr2, 9.0, t.red_bg);
                 c.fill_ring_rr(sr2, 9.0, sr2.inset(1.0), 8.0, rgba(255, 120, 125, 0.35));
-                icons::draw(c, "trash", r.x + 9.0, r.y + (30.0 - 16.0) / 2.0, 16.0, t.red);
+                icons::draw(
+                    c,
+                    "trash",
+                    r.x + 9.0,
+                    r.y + (30.0 - 16.0) / 2.0,
+                    16.0,
+                    t.red,
+                );
                 let style = sans_control(12.0, Weight::MEDIUM, t.red);
                 self.text.draw(
                     c,
@@ -4005,8 +4271,7 @@ impl Ui {
                 );
             }
         }
-        for i in 0..3 {
-            let r = dl.digit[i];
+        for (i, &r) in dl.digit.iter().enumerate() {
             let sr2 = snapped(r, c.scale);
             c.fill_rr(sr2, 12.0, t.wash(0.03));
             c.fill_ring_rr(sr2, 12.0, sr2.inset(1.0), 11.0, t.line);
@@ -4026,14 +4291,8 @@ impl Ui {
             } else {
                 let value = if i == 0 { dlg.hour } else { dlg.minute };
                 let style = sans_control(28.0, Weight::NORMAL, t.ink).line_height(42.0 / 28.0);
-                self.text.draw_center(
-                    c,
-                    r.x + 1.0,
-                    r.w - 2.0,
-                    top,
-                    &format!("{value:02}"),
-                    &style,
-                );
+                self.text
+                    .draw_center(c, r.x + 1.0, r.w - 2.0, top, &format!("{value:02}"), &style);
             }
         }
         let colon = sans_control(26.0, Weight::MEDIUM, t.faint).line_height(39.0 / 26.0);
@@ -4124,7 +4383,8 @@ impl Ui {
         // ------------------------------------------------------------ repeat
         self.checkbox(c, dl.check, dlg.repeat);
         let repeat = sans(13.5, Weight::NORMAL, t.ink).line_height(1.5);
-        self.text.draw(c, dl.repeat_label.x, dl.repeat_label.y, "Repeat", &repeat);
+        self.text
+            .draw(c, dl.repeat_label.x, dl.repeat_label.y, "Repeat", &repeat);
         if !dlg.repeat {
             if let Some(secs) = dlg.kept {
                 let hint = sans(12.0, Weight::NORMAL, t.faint).line_height(1.5);
@@ -4143,11 +4403,7 @@ impl Ui {
             let on = dlg.days[i];
             let hovered = self.hover == Some(Action::DlgDay(i as u8));
             let sr2 = snapped(*r, c.scale);
-            c.fill_rr(
-                sr2,
-                10.0,
-                if on { t.btn_bg } else { t.wash(0.02) },
-            );
+            c.fill_rr(sr2, 10.0, if on { t.btn_bg } else { t.wash(0.02) });
             c.fill_ring_rr(
                 sr2,
                 10.0,
@@ -4227,7 +4483,8 @@ impl Ui {
             let scroll_h = dl.content_h + 48.0;
             let th = (track.h * track.h / scroll_h).max(24.0).min(track.h);
             let maxs = (dl.content_h - dl.inner.h).max(0.0);
-            let ty = track.y + 1.0
+            let ty = track.y
+                + 1.0
                 + if maxs > 0.0 {
                     dl.scroll / maxs * (track.h - th - 2.0)
                 } else {
@@ -4259,16 +4516,15 @@ impl Ui {
                 };
                 let style = sans_control(
                     13.5,
-                    if chosen { Weight::MEDIUM } else { Weight::NORMAL },
+                    if chosen {
+                        Weight::MEDIUM
+                    } else {
+                        Weight::NORMAL
+                    },
                     if chosen || hovered { t.ink } else { t.muted },
                 );
-                self.text.draw(
-                    c,
-                    r.x + 10.0,
-                    r.y + (32.0 - 20.25) / 2.0,
-                    &label,
-                    &style,
-                );
+                self.text
+                    .draw(c, r.x + 10.0, r.y + (32.0 - 20.25) / 2.0, &label, &style);
             }
         }
 
@@ -4289,7 +4545,8 @@ impl Ui {
             if hovered { t.wash(0.14) } else { t.line },
         );
         let style = sans_control(14.0, Weight::NORMAL, t.faint).line_height(1.5);
-        self.text.draw(c, r.x + 13.0, r.y + (38.0 - 21.0) / 2.0, label, &style);
+        self.text
+            .draw(c, r.x + 13.0, r.y + (38.0 - 21.0) / 2.0, label, &style);
         icons::draw(
             c,
             "chevDown",
@@ -4320,8 +4577,12 @@ impl Ui {
     // ----------------------------------------------------------------- toast
 
     fn draw_toast(&mut self, c: &mut Canvas, l: &Layout) {
-        let Some((card, dismiss)) = l.toast else { return };
-        let Some((text, _)) = self.toast.clone() else { return };
+        let Some((card, dismiss)) = l.toast else {
+            return;
+        };
+        let Some((text, _)) = self.toast.clone() else {
+            return;
+        };
         let t = self.theme;
         c.drop_shadow(card, 0.0, 24.0, 50.0, -24.0, rgba(0, 0, 0, 0.95));
         let sr = snapped(card, c.scale);
@@ -4336,9 +4597,22 @@ impl Ui {
                 rgba(255, 255, 255, 0.9)
             },
         );
-        let style = sans(13.0, Weight::NORMAL, t.ink).line_height(1.5).ellipsis(true).max_width(dismiss.x - 16.0 - (card.x + 14.0));
-        self.text.draw(c, card.x + 14.0, card.y + 12.0, &text, &style);
-        let link = sans(13.0, Weight::NORMAL, if self.hover == Some(Action::ToastDismiss) { t.ink } else { t.muted }).line_height(1.5);
+        let style = sans(13.0, Weight::NORMAL, t.ink)
+            .line_height(1.5)
+            .ellipsis(true)
+            .max_width(dismiss.x - 16.0 - (card.x + 14.0));
+        self.text
+            .draw(c, card.x + 14.0, card.y + 12.0, &text, &style);
+        let link = sans(
+            13.0,
+            Weight::NORMAL,
+            if self.hover == Some(Action::ToastDismiss) {
+                t.ink
+            } else {
+                t.muted
+            },
+        )
+        .line_height(1.5);
         self.text.draw(c, dismiss.x, dismiss.y, "Dismiss", &link);
     }
 
@@ -4347,13 +4621,7 @@ impl Ui {
     /// Lays out one `Toast.vue` card. The popup is a fixed 380x172 window with
     /// a 12px transparent gutter; the card is a flex column whose footer is
     /// pinned to the bottom.
-    pub fn layout_toast_card(
-        &mut self,
-        r: &Reminder,
-        w: f32,
-        h: f32,
-        scale: f32,
-    ) -> ToastLayout {
+    pub fn layout_toast_card(&mut self, r: &Reminder, w: f32, h: f32, scale: f32) -> ToastLayout {
         let t = self.theme;
         let card = R::new(12.0, 12.0, (w - 24.0).max(0.0), (h - 24.0).max(0.0));
         let cx = card.x + 17.0;
@@ -4429,7 +4697,9 @@ impl Ui {
             self.paint_toast_card(c, l, hover, 0.0);
             return;
         }
-        let Some(pm) = Pixmap::new(c.width(), c.height()) else { return };
+        let Some(pm) = Pixmap::new(c.width(), c.height()) else {
+            return;
+        };
         let mut tmp = Canvas::from_pixmap(pm, c.scale);
         self.paint_toast_card(&mut tmp, l, hover, dy);
         c.blit_alpha(&tmp.pixmap, 0, 0, alpha);
@@ -4476,13 +4746,8 @@ impl Ui {
             .tracking_px(-0.15)
             .wrap(true)
             .max_width(l.title.w);
-        self.text.draw(
-            c,
-            l.title.x,
-            l.title.y + dy,
-            &l.title_text,
-            &title_style,
-        );
+        self.text
+            .draw(c, l.title.x, l.title.y + dy, &l.title_text, &title_style);
         if let Some((r, text)) = &l.desc {
             let style = body(12.5, Weight::NORMAL, t.muted)
                 .line_height(1.5)
@@ -4528,7 +4793,14 @@ impl Ui {
                 (t.primary_top(), t.primary_bottom())
             };
             let (blur, glow) = if hovered { (30.0, 0.9) } else { (26.0, 0.85) };
-            c.drop_shadow(r, 0.0, if hovered { 14.0 } else { 12.0 }, blur, -16.0, rgba(47, 124, 246, glow));
+            c.drop_shadow(
+                r,
+                0.0,
+                if hovered { 14.0 } else { 12.0 },
+                blur,
+                -16.0,
+                rgba(47, 124, 246, glow),
+            );
             let sr = snapped(r, c.scale);
             let rad = snap(10.0, c.scale);
             c.fill_rr_vgrad(sr, rad, top, bottom);
@@ -4537,7 +4809,11 @@ impl Ui {
                 rad,
                 sr.inset(1.0),
                 (rad - 1.0).max(0.0),
-                if hovered { rgba(150, 195, 255, 0.7) } else { t.primary_border() },
+                if hovered {
+                    rgba(150, 195, 255, 0.7)
+                } else {
+                    t.primary_border()
+                },
             );
             c.fill(
                 R::new(sr.x + 10.0, sr.y + 1.0, sr.w - 20.0, 1.0),
@@ -4565,13 +4841,7 @@ impl Ui {
     }
 
     /// Truncates `text` to at most `lines` wrapped lines, adding an ellipsis.
-    fn clamp_lines(
-        &mut self,
-        text: &str,
-        style: &TextStyle,
-        lines: usize,
-        scale: f32,
-    ) -> String {
+    fn clamp_lines(&mut self, text: &str, style: &TextStyle, lines: usize, scale: f32) -> String {
         let limit = style.size * style.line_height * lines as f32 + 0.01;
         if self.text.measure(text, style, scale).height <= limit {
             return text.to_string();
@@ -4579,7 +4849,7 @@ impl Ui {
         let mut lo = 0usize;
         let mut hi = text.chars().count();
         while lo < hi {
-            let mid = (lo + hi + 1) / 2;
+            let mid = (lo + hi).div_ceil(2);
             let candidate: String = text.chars().take(mid).collect::<String>() + "…";
             if self.text.measure(&candidate, style, scale).height <= limit {
                 lo = mid;
@@ -4623,7 +4893,9 @@ impl Ui {
                 return;
             }
         }
-        let Some(mut pixmap) = Pixmap::new(w, h) else { return };
+        let Some(mut pixmap) = Pixmap::new(w, h) else {
+            return;
+        };
         paint_chrome(&mut pixmap, w, h, scale, &self.theme, l.stacked);
         let mut canvas = Canvas::from_pixmap(pixmap, scale);
         let logical_w = w as f32 / scale;
@@ -4638,7 +4910,15 @@ impl Ui {
             let x0 = if l.stacked { 0.0 } else { SIDEBAR };
             canvas.hline(x0, line_y, logical_w - x0, self.theme.line);
         }
-        self.chrome = Some(Chrome { w, h, scale, dark, line, head_bottom, pixmap: canvas.pixmap });
+        self.chrome = Some(Chrome {
+            w,
+            h,
+            scale,
+            dark,
+            line,
+            head_bottom,
+            pixmap: canvas.pixmap,
+        });
     }
 }
 
@@ -4666,7 +4946,14 @@ fn ray_at(lx: f32, ly: f32, main_w: f32, dark: bool) -> ([f32; 3], f32) {
     let mut clear = 1.0f32;
     // Painted back to front: white, grey, blue (the first CSS layer is on top).
     for (cx, rx, ry, stop, col, alpha) in [
-        (0.50f32, 0.58f32, 1.00f32, 0.68f32, [255.0f32, 255.0, 255.0], 0.07f32),
+        (
+            0.50f32,
+            0.58f32,
+            1.00f32,
+            0.68f32,
+            [255.0f32, 255.0, 255.0],
+            0.07f32,
+        ),
         (0.78, 0.46, 0.88, 0.72, [150.0, 160.0, 210.0], 0.06),
         (0.50, 0.58, 1.00, 0.68, [93.0, 150.0, 255.0], 0.11),
     ] {

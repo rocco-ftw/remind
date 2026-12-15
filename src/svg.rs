@@ -239,7 +239,14 @@ fn arc_to(
         let d2x = -rx * cos_phi * s2 - ry * sin_phi * c2;
         let d2y = -rx * sin_phi * s2 + ry * cos_phi * c2;
 
-        pb.cubic_to(px + t * d1x, py + t * d1y, e2x - t * d2x, e2y - t * d2y, e2x, e2y);
+        pb.cubic_to(
+            px + t * d1x,
+            py + t * d1y,
+            e2x - t * d2x,
+            e2y - t * d2y,
+            e2x,
+            e2y,
+        );
 
         px = e2x;
         py = e2y;
@@ -300,7 +307,11 @@ pub fn build(d: &str, scale: f32) -> Option<Path> {
                     let (Some(x), Some(y)) = (num(&mut i), num(&mut i)) else {
                         return None;
                     };
-                    let (x, y) = if rel && !first { (cx + x, cy + y) } else { (x, y) };
+                    let (x, y) = if rel && !first {
+                        (cx + x, cy + y)
+                    } else {
+                        (x, y)
+                    };
                     if first {
                         pb.move_to(x, y);
                         sx = x;
@@ -325,7 +336,7 @@ pub fn build(d: &str, scale: f32) -> Option<Path> {
                     last_quad = None;
                 }
                 'H' => {
-                    let Some(x) = num(&mut i) else { return None };
+                    let x = num(&mut i)?;
                     let x = if rel { cx + x } else { x };
                     pb.line_to(x, cy);
                     cx = x;
@@ -333,7 +344,7 @@ pub fn build(d: &str, scale: f32) -> Option<Path> {
                     last_quad = None;
                 }
                 'V' => {
-                    let Some(y) = num(&mut i) else { return None };
+                    let y = num(&mut i)?;
                     let y = if rel { cy + y } else { y };
                     pb.line_to(cx, y);
                     cy = y;

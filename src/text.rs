@@ -158,7 +158,11 @@ impl TextSystem {
         ] {
             fs.db_mut().load_font_data(font.to_vec());
         }
-        TextSystem { fs, cache: SwashCache::new(), shaped: std::collections::HashMap::new() }
+        TextSystem {
+            fs,
+            cache: SwashCache::new(),
+            shaped: std::collections::HashMap::new(),
+        }
     }
 
     fn key(text: &str, s: &TextStyle, scale: f32) -> TextKey {
@@ -244,7 +248,11 @@ impl TextSystem {
         }
 
         let line_y = b.layout_runs().next().map_or(0.0, |r| r.line_y) / scale;
-        Cached { buffer: b, metrics: m, line_y }
+        Cached {
+            buffer: b,
+            metrics: m,
+            line_y,
+        }
     }
 
     fn buffer(&mut self, text: &str, s: &TextStyle, scale: f32) -> Buffer {
@@ -261,8 +269,13 @@ impl TextSystem {
         // cosmic-text stores advances in em units and adds `letter_spacing` to
         // them before scaling by the font size, so the value it wants is the
         // CSS tracking expressed in em, not in pixels.
-        let tracking_em = if s.size > 0.0 { s.letter_spacing / s.size } else { 0.0 };
-        let attrs = Attrs::new().family(s.family)
+        let tracking_em = if s.size > 0.0 {
+            s.letter_spacing / s.size
+        } else {
+            0.0
+        };
+        let attrs = Attrs::new()
+            .family(s.family)
             .weight(s.weight)
             .color(CColor::rgba(color.red(), color.green(), color.blue(), 255))
             .letter_spacing(tracking_em);
@@ -278,12 +291,18 @@ impl TextSystem {
             width = width.max(run.line_w);
             height = height.max(run.line_top + run.line_height);
         }
-        TextMetrics { width: width / scale, height: height / scale }
+        TextMetrics {
+            width: width / scale,
+            height: height / scale,
+        }
     }
 
     pub fn measure(&mut self, text: &str, s: &TextStyle, scale: f32) -> TextMetrics {
         if text.is_empty() {
-            return TextMetrics { width: 0.0, height: s.size * s.line_height };
+            return TextMetrics {
+                width: 0.0,
+                height: s.size * s.line_height,
+            };
         }
         let (key, cached) = self.shaped(text, s, scale);
         let m = cached.metrics;
@@ -292,9 +311,19 @@ impl TextSystem {
     }
 
     /// Draws text with its line box top at `(x, y)`. Returns the painted size.
-    pub fn draw(&mut self, c: &mut Canvas, x: f32, y: f32, text: &str, s: &TextStyle) -> TextMetrics {
+    pub fn draw(
+        &mut self,
+        c: &mut Canvas,
+        x: f32,
+        y: f32,
+        text: &str,
+        s: &TextStyle,
+    ) -> TextMetrics {
         if text.is_empty() {
-            return TextMetrics { width: 0.0, height: s.size * s.line_height };
+            return TextMetrics {
+                width: 0.0,
+                height: s.size * s.line_height,
+            };
         }
         let scale = c.scale;
         let t0 = std::time::Instant::now();
@@ -318,22 +347,40 @@ impl TextSystem {
         let mut min_gy = i32::MAX;
         let mut min_gx = i32::MAX;
         let mut px = 0u64;
-        cached.buffer.draw(&mut self.fs, &mut self.cache, base, |gx, gy, _gw, _gh, col| {
-            if debug {
-                min_gy = min_gy.min(gy);
-                min_gx = min_gx.min(gx);
-            }
-            px += 1;
-            c.blend_u8(ox + gx, oy + gy, col.r(), col.g(), col.b(), col.a());
-        });
+        cached.buffer.draw(
+            &mut self.fs,
+            &mut self.cache,
+            base,
+            |gx, gy, _gw, _gh, col| {
+                if debug {
+                    min_gy = min_gy.min(gy);
+                    min_gx = min_gx.min(gx);
+                }
+                px += 1;
+                c.blend_u8(ox + gx, oy + gy, col.r(), col.g(), col.b(), col.a());
+            },
+        );
         STAT_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        STAT_NS.fetch_add(t0.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        STAT_NS.fetch_add(
+            t0.elapsed().as_nanos() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         STAT_PX.fetch_add(px, std::sync::atomic::Ordering::Relaxed);
         if debug {
             eprintln!(
                 "[text] {:?} size={} y={} lh={} a={} d={} base={} line_y={} oy={} gx={} gy={} w={}",
-                text, s.size, y, lh, ascent, descent, baseline, line_y,
-                oy as f32 / scale, min_gx, min_gy, m.width
+                text,
+                s.size,
+                y,
+                lh,
+                ascent,
+                descent,
+                baseline,
+                line_y,
+                oy as f32 / scale,
+                min_gx,
+                min_gy,
+                m.width
             );
         }
         self.store(key, cached);
@@ -341,7 +388,14 @@ impl TextSystem {
     }
 
     /// Right-aligned single line: `x` is the right edge.
-    pub fn draw_right(&mut self, c: &mut Canvas, x: f32, y: f32, text: &str, s: &TextStyle) -> TextMetrics {
+    pub fn draw_right(
+        &mut self,
+        c: &mut Canvas,
+        x: f32,
+        y: f32,
+        text: &str,
+        s: &TextStyle,
+    ) -> TextMetrics {
         let m = self.measure(text, s, c.scale);
         self.draw(c, x - m.width, y, text, s)
     }

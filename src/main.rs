@@ -163,9 +163,7 @@ impl FrameStats {
 
 impl App {
     fn new() -> App {
-        let store = crate::store::default_data_path()
-            .ok()
-            .map(Store::new);
+        let store = crate::store::default_data_path().ok().map(Store::new);
         let cfg_path = crate::config::Config::resolve_path(None).ok();
         let cfg = cfg_path
             .as_ref()
@@ -177,12 +175,11 @@ impl App {
         let toast_queue = Arc::new(Mutex::new(Vec::new()));
         let notifier = SoundNotifier::wrap(Arc::new(PopupNotifier {
             queue: toast_queue.clone(),
-            fallback: SystemNotifier { timeout_secs: cfg.notification_timeout_secs },
+            fallback: SystemNotifier {
+                timeout_secs: cfg.notification_timeout_secs,
+            },
         }));
-        let dark = match cfg.theme.as_str() {
-            "light" => false,
-            _ => true,
-        };
+        let dark = !matches!(cfg.theme.as_str(), "light");
         let mut ui = ui::Ui::new(dark);
         if let Some(s) = &store {
             if let Ok(list) = s.read(|db| Ok(db.reminders.clone())) {
@@ -229,7 +226,9 @@ impl App {
     }
 
     fn reload(&mut self) -> bool {
-        let Some(store) = &self.store else { return false };
+        let Some(store) = &self.store else {
+            return false;
+        };
         let Ok(list) = store.read(|db| Ok(db.reminders.clone())) else {
             return false;
         };
@@ -313,7 +312,8 @@ impl App {
         // flashes an opaque rectangle.
         let slide = (TOAST_SLIDE_IN * scale).round() as i32;
         if let Some(mut canvas) = Canvas::new(size.width, size.height, scale) {
-            self.ui.draw_toast_card(&mut canvas, &layout, None, 0.0, 8.0);
+            self.ui
+                .draw_toast_card(&mut canvas, &layout, None, 0.0, 8.0);
             layer.present_at(&canvas.pixmap, x + slide, y);
         }
         // Not `window.set_visible`: winit re-applies its window style on show,
@@ -334,10 +334,14 @@ impl App {
     }
 
     fn render_toast(&mut self, id: WindowId) {
-        let Some(i) = self.toasts.iter().position(|t| t.window.id() == id) else { return };
+        let Some(i) = self.toasts.iter().position(|t| t.window.id() == id) else {
+            return;
+        };
         let size = self.toasts[i].window.inner_size();
         let scale = self.toasts[i].window.scale_factor() as f32;
-        let Some(mut canvas) = Canvas::new(size.width, size.height, scale) else { return };
+        let Some(mut canvas) = Canvas::new(size.width, size.height, scale) else {
+            return;
+        };
         let (layout, hover, created, closing, base) = {
             let t = &self.toasts[i];
             (t.layout.clone(), t.hover, t.created, t.closing, t.base)
@@ -361,7 +365,9 @@ impl App {
     }
 
     fn toast_event(&mut self, id: WindowId, event: WindowEvent) {
-        let Some(i) = self.toasts.iter().position(|t| t.window.id() == id) else { return };
+        let Some(i) = self.toasts.iter().position(|t| t.window.id() == id) else {
+            return;
+        };
         if matches!(event, WindowEvent::RedrawRequested) {
             self.render_toast(id);
             return;
@@ -385,9 +391,11 @@ impl App {
                 };
                 if hover != self.toasts[i].hover {
                     self.toasts[i].hover = hover;
-                    self.toasts[i]
-                        .window
-                        .set_cursor(if hover.is_some() { CursorIcon::Pointer } else { CursorIcon::Default });
+                    self.toasts[i].window.set_cursor(if hover.is_some() {
+                        CursorIcon::Pointer
+                    } else {
+                        CursorIcon::Default
+                    });
                     self.toasts[i].window.request_redraw();
                 }
             }
@@ -406,12 +414,11 @@ impl App {
                 Some(1) => self.begin_toast_close(i),
                 _ => {}
             },
-            WindowEvent::KeyboardInput { event, .. } => {
+            WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed
-                    && matches!(event.logical_key, WinitKey::Named(NamedKey::Escape))
-                {
-                    self.begin_toast_close(i);
-                }
+                    && matches!(event.logical_key, WinitKey::Named(NamedKey::Escape)) =>
+            {
+                self.begin_toast_close(i);
             }
             _ => {}
         }
@@ -458,7 +465,9 @@ impl App {
 
     fn render(&mut self) {
         let t_frame = Instant::now();
-        let Some(window) = self.window.clone() else { return };
+        let Some(window) = self.window.clone() else {
+            return;
+        };
         let size = window.inner_size();
         if size.width == 0 || size.height == 0 {
             return;
@@ -496,7 +505,9 @@ impl App {
         window.set_cursor(cursor);
         self.layout = Some(layout);
 
-        let Some(surface) = self.surface.as_mut() else { return };
+        let Some(surface) = self.surface.as_mut() else {
+            return;
+        };
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
             return;
         };
@@ -506,12 +517,17 @@ impl App {
             }
             self.surface_size = (size.width, size.height);
         }
-        let Ok(mut buffer) = surface.buffer_mut() else { return };
+        let Ok(mut buffer) = surface.buffer_mut() else {
+            return;
+        };
         // The canvas is opaque and tiny-skia stores premultiplied RGBA, so the
         // straight RGB bytes are already what softbuffer wants; only R and B
         // swap places (0x00RRGGBB). Skipping `demultiply()` here saves a float
         // divide per pixel on every frame.
-        for (dst, px) in buffer.iter_mut().zip(canvas.pixmap.data().chunks_exact(4)) {
+        for (dst, px) in buffer
+            .iter_mut()
+            .zip(canvas.pixmap.data().as_chunks::<4>().0)
+        {
             *dst = (px[2] as u32) | ((px[1] as u32) << 8) | ((px[0] as u32) << 16);
         }
         let _ = buffer.present();
@@ -564,8 +580,7 @@ impl App {
 
     fn new_reminder(&mut self) {
         let secs = self.cfg.snooze_duration().num_seconds();
-        self.ui
-            .open_dialog(ui::Dialog::new_now(Local::now(), secs));
+        self.ui.open_dialog(ui::Dialog::new_now(Local::now(), secs));
         self.redraw();
     }
 
@@ -577,7 +592,9 @@ impl App {
     }
 
     fn save_dialog(&mut self) {
-        let Some(d) = self.ui.dialog.clone() else { return };
+        let Some(d) = self.ui.dialog.clone() else {
+            return;
+        };
         let now = Local::now();
         if let Some(p) = d.problem(now) {
             self.ui.notify(p);
@@ -800,8 +817,8 @@ impl App {
 
         let ctrl = self.mods.control_key();
         if ctrl {
-            match key {
-                ui::Key::Char(c) => match c.to_ascii_lowercase() {
+            if let ui::Key::Char(c) = key {
+                match c.to_ascii_lowercase() {
                     'n' => self.new_reminder(),
                     'f' => {
                         self.ui.view_settings = false;
@@ -810,8 +827,7 @@ impl App {
                     }
                     ',' => self.open_settings(),
                     _ => {}
-                },
-                _ => {}
+                }
             }
             return;
         }
@@ -952,8 +968,7 @@ impl App {
                 self.ui.selected.clear();
                 self.ui.bulk_armed = false;
                 let now = Local::now();
-                let Ok(due) = crate::timeparse::parse_due("10m", now, self.default_time)
-                else {
+                let Ok(due) = crate::timeparse::parse_due("10m", now, self.default_time) else {
                     return;
                 };
                 self.mutate(move |db, _| {
@@ -990,7 +1005,9 @@ impl App {
             A::DlgClose => self.ui.close_dialog(),
             A::DlgSave => self.save_dialog(),
             A::DlgDelete => {
-                let Some(d) = self.ui.dialog.as_mut() else { return };
+                let Some(d) = self.ui.dialog.as_mut() else {
+                    return;
+                };
                 if !d.armed {
                     d.armed = true;
                     d.armed_at = Some(Instant::now());
@@ -1050,7 +1067,9 @@ impl App {
                 self.ui.poke_caret();
             }
             A::DlgCalendar => {
-                let Some(d) = self.ui.dialog.as_mut() else { return };
+                let Some(d) = self.ui.dialog.as_mut() else {
+                    return;
+                };
                 if d.cal_open {
                     d.cal_open = false;
                 } else {
@@ -1167,7 +1186,8 @@ impl ApplicationHandler for App {
             }
         };
         let context = softbuffer::Context::new(window.clone()).expect("softbuffer context");
-        let surface = softbuffer::Surface::new(&context, window.clone()).expect("softbuffer surface");
+        let surface =
+            softbuffer::Surface::new(&context, window.clone()).expect("softbuffer surface");
 
         if let Some(icon) = window_icon() {
             window.set_window_icon(Some(icon));
@@ -1178,7 +1198,7 @@ impl ApplicationHandler for App {
             .window_handle()
             .ok()
             .and_then(|h| match h.as_raw() {
-                winit::raw_window_handle::RawWindowHandle::Win32(w) => Some(w.hwnd.get() as isize),
+                winit::raw_window_handle::RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
                 _ => None,
             })
             .unwrap_or(0);
@@ -1220,7 +1240,10 @@ impl ApplicationHandler for App {
                 self.mods = mods.state();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let next = (position.x as f32 / self.scale, position.y as f32 / self.scale);
+                let next = (
+                    position.x as f32 / self.scale,
+                    position.y as f32 / self.scale,
+                );
                 if (next.0 - self.cursor.0).abs() > 0.01 || (next.1 - self.cursor.1).abs() > 0.01 {
                     self.cursor = next;
                     self.redraw();
@@ -1230,7 +1253,11 @@ impl ApplicationHandler for App {
                 self.cursor = (-1.0, -1.0);
                 self.redraw();
             }
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
                 self.click();
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -1244,7 +1271,9 @@ impl ApplicationHandler for App {
                 if event.state != ElementState::Pressed {
                     return;
                 }
-                let Some(key) = translate_key(&event.logical_key) else { return };
+                let Some(key) = translate_key(&event.logical_key) else {
+                    return;
+                };
                 let shift = self.mods.shift_key();
                 self.key(key, shift);
             }
@@ -1297,12 +1326,20 @@ impl ApplicationHandler for App {
             dirty = true;
         }
 
-        if self.ui.toast.as_ref().is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(7)) {
+        if self
+            .ui
+            .toast
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(7))
+        {
             self.ui.toast = None;
             dirty = true;
         }
         if let Some(d) = &mut self.ui.dialog {
-            if d.armed && d.armed_at.is_some_and(|t| t.elapsed() >= Duration::from_secs(3)) {
+            if d.armed
+                && d.armed_at
+                    .is_some_and(|t| t.elapsed() >= Duration::from_secs(3))
+            {
                 d.armed = false;
                 dirty = true;
             }
@@ -1351,8 +1388,7 @@ impl ApplicationHandler for App {
         let intro_active = |t: &ToastWin| {
             t.closing.is_none() && t.created.elapsed() < TOAST_IN + Duration::from_millis(20)
         };
-        let outro_active =
-            |t: &ToastWin| t.closing.is_some_and(|c| c.elapsed() < TOAST_OUT);
+        let outro_active = |t: &ToastWin| t.closing.is_some_and(|c| c.elapsed() < TOAST_OUT);
         let animating = self
             .toasts
             .iter()
@@ -1365,7 +1401,7 @@ impl ApplicationHandler for App {
             }
         }
         self.toasts
-            .retain(|t| t.closing.map_or(true, |c| c.elapsed() < TOAST_OUT));
+            .retain(|t| t.closing.is_none_or(|c| c.elapsed() < TOAST_OUT));
 
         let editing = self.ui.editing();
         let blink_due = editing && self.ui.caret_needs_paint();

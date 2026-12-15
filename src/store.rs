@@ -24,7 +24,10 @@ pub struct Store {
 
 impl Store {
     pub fn new(path: PathBuf) -> Self {
-        Store { path, notice: Arc::new(Mutex::new(None)) }
+        Store {
+            path,
+            notice: Arc::new(Mutex::new(None)),
+        }
     }
 
     /// Set when a corrupt data file was moved aside. Taken once.
@@ -34,12 +37,14 @@ impl Store {
 
     fn open_lock(&self) -> Result<File> {
         if let Some(p) = self.path.parent() {
-            fs::create_dir_all(p).with_context(|| format!("cannot create data dir {}", p.display()))?;
+            fs::create_dir_all(p)
+                .with_context(|| format!("cannot create data dir {}", p.display()))?;
         }
         let lp = self.path.with_extension("lock");
         let f = OpenOptions::new()
             .create(true)
             .write(true)
+            .truncate(false)
             .open(&lp)
             .with_context(|| format!("cannot open lock file {}", lp.display()))?;
         f.lock_exclusive()
@@ -65,8 +70,9 @@ impl Store {
             Err(e) => {
                 let ts = Local::now().format("%Y%m%d%H%M%S");
                 let backup = self.path.with_extension(format!("json.corrupt-{ts}"));
-                fs::rename(&self.path, &backup)
-                    .with_context(|| format!("data file corrupt ({e}) and cannot be moved aside"))?;
+                fs::rename(&self.path, &backup).with_context(|| {
+                    format!("data file corrupt ({e}) and cannot be moved aside")
+                })?;
                 let msg = format!(
                     "data file was corrupt ({e}); moved to {} and started empty",
                     backup.display()
@@ -81,7 +87,8 @@ impl Store {
     fn save(&self, db: &Db) -> Result<()> {
         let tmp = self.path.with_extension("tmp");
         let json = serde_json::to_string_pretty(db).context("cannot serialize data")?;
-        let mut f = File::create(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+        let mut f =
+            File::create(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
         f.write_all(json.as_bytes())
             .with_context(|| format!("cannot write {}", tmp.display()))?;
         f.sync_all().context("cannot flush data file")?;
@@ -120,8 +127,16 @@ mod tests {
             let s = store.clone();
             hs.push(thread::spawn(move || {
                 let now = Local::now();
-                s.modify(|db| db.add(&format!("t{i}"), now + Duration::hours(1), None, vec![], now))
-                    .unwrap();
+                s.modify(|db| {
+                    db.add(
+                        &format!("t{i}"),
+                        now + Duration::hours(1),
+                        None,
+                        vec![],
+                        now,
+                    )
+                })
+                .unwrap();
             }));
         }
         for h in hs {

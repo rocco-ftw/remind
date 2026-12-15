@@ -140,10 +140,18 @@ impl Theme {
 
     /// `linear-gradient(180deg, #2f7cf6 0%, #1d55d8 100%)`
     pub fn primary_top(&self) -> Color {
-        if self.dark { rgb(0x2f7cf6) } else { rgb(0x2563eb) }
+        if self.dark {
+            rgb(0x2f7cf6)
+        } else {
+            rgb(0x2563eb)
+        }
     }
     pub fn primary_bottom(&self) -> Color {
-        if self.dark { rgb(0x1d55d8) } else { rgb(0x1d4ed8) }
+        if self.dark {
+            rgb(0x1d55d8)
+        } else {
+            rgb(0x1d4ed8)
+        }
     }
     pub fn primary_border(&self) -> Color {
         rgba(130, 180, 255, 0.45)
@@ -161,7 +169,11 @@ impl Theme {
 
     /// Opaque floating surface (date picker, dropdown menu).
     pub fn popover(&self) -> Color {
-        if self.dark { rgb(0x101012) } else { self.panel_top }
+        if self.dark {
+            rgb(0x101012)
+        } else {
+            self.panel_top
+        }
     }
 
     /// `.card.selected` gradient. The reference hardcodes dark stops; in light

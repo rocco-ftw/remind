@@ -1,5 +1,6 @@
 # Remind
 
+[![CI](https://github.com/rocco-ftw/remind/actions/workflows/ci.yml/badge.svg)](https://github.com/rocco-ftw/remind/actions/workflows/ci.yml)
 [![Rust 2021](https://img.shields.io/badge/Rust-2021-orange?logo=rust)](https://www.rust-lang.org/)
 [![Platform Windows](https://img.shields.io/badge/platform-Windows-blue)](https://www.microsoft.com/windows)
 [![Version 0.1.0](https://img.shields.io/badge/version-0.1.0-green)](Cargo.toml)

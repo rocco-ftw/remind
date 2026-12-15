@@ -10,7 +10,7 @@ use crate::model::Reminder;
 pub trait Notifier: Send + Sync {
     fn notify(&self, title: &str, body: &str) -> Result<()>;
 
-        /// Rich entry point used when a due reminder fires. Default: title = message,
+    /// Rich entry point used when a due reminder fires. Default: title = message,
     /// body = description.
     fn fire(&self, r: &Reminder) -> Result<()> {
         self.notify(&r.message, &crate::daemon::truncate_body(&r.description))
@@ -48,7 +48,10 @@ pub struct MockNotifier {
 #[cfg(test)]
 impl Notifier for MockNotifier {
     fn notify(&self, _title: &str, body: &str) -> Result<()> {
-        self.sent.lock().unwrap_or_else(|p| p.into_inner()).push(body.to_string());
+        self.sent
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(body.to_string());
         Ok(())
     }
 }

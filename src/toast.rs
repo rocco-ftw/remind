@@ -116,10 +116,10 @@ extern "system" {
 }
 
 /// Primary monitor work area in physical pixels: `(left, top, right, bottom)`.
-pub fn work_area() -> (i32, i32, i32, i32) {    let mut r = Rect::default();
-    let ok = unsafe {
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut Rect as *mut c_void, 0)
-    };
+pub fn work_area() -> (i32, i32, i32, i32) {
+    let mut r = Rect::default();
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut Rect as *mut c_void, 0) };
     if ok == 0 {
         return (0, 0, 1920, 1080);
     }
@@ -234,14 +234,7 @@ impl Layer {
                 colors: [0],
             };
             let mut bits: *mut c_void = ptr::null_mut();
-            let dib = CreateDIBSection(
-                screen,
-                &info,
-                0,
-                &mut bits,
-                ptr::null_mut(),
-                0,
-            );
+            let dib = CreateDIBSection(screen, &info, 0, &mut bits, ptr::null_mut(), 0);
             ReleaseDC(ptr::null_mut(), screen);
             if self.mem_dc.is_null() || dib.is_null() || bits.is_null() {
                 if !self.mem_dc.is_null() {
@@ -264,10 +257,10 @@ impl Layer {
     /// slide-in/out animation move the whole card without touching winit's
     /// window state. Returns false on a Win32 failure.
     pub fn present_at(&mut self, pixmap: &Pixmap, x: i32, y: i32) -> bool {
-        if pixmap.width() != self.w || pixmap.height() != self.h {
-            if !self.resize(pixmap.width(), pixmap.height()) {
-                return false;
-            }
+        if (pixmap.width() != self.w || pixmap.height() != self.h)
+            && !self.resize(pixmap.width(), pixmap.height())
+        {
+            return false;
         }
         let count = self.w as usize * self.h as usize;
         let src = pixmap.data();
@@ -292,7 +285,10 @@ impl Layer {
                 return false;
             }
             let dst_pos = Point { x, y };
-            let size = Size { cx: self.w as i32, cy: self.h as i32 };
+            let size = Size {
+                cx: self.w as i32,
+                cy: self.h as i32,
+            };
             let src_pos = Point { x: 0, y: 0 };
             let blend = BlendFunction {
                 blend_op: AC_SRC_OVER,

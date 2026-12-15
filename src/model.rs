@@ -149,7 +149,11 @@ pub struct Db {
 
 impl Default for Db {
     fn default() -> Self {
-        Db { version: DB_VERSION, next_id: 0, reminders: Vec::new() }
+        Db {
+            version: DB_VERSION,
+            next_id: 0,
+            reminders: Vec::new(),
+        }
     }
 }
 

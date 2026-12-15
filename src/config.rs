@@ -73,7 +73,10 @@ impl Config {
 
     pub fn validate(&self) -> Result<()> {
         if self.poll_secs == 0 || self.poll_secs > 86_400 {
-            bail!("config key 'poll_secs' must be 1..=86400, got {}", self.poll_secs);
+            bail!(
+                "config key 'poll_secs' must be 1..=86400, got {}",
+                self.poll_secs
+            );
         }
         parse_duration(&self.default_snooze)
             .map_err(|e| anyhow!("config key 'default_snooze': {e}"))?;
@@ -83,10 +86,16 @@ impl Config {
             bail!("config key 'notification_timeout_secs' must be 0..=3600");
         }
         if !["off", "error", "warn", "info", "debug", "trace"].contains(&self.log_level.as_str()) {
-            bail!("config key 'log_level' must be off|error|warn|info|debug|trace, got '{}'", self.log_level);
+            bail!(
+                "config key 'log_level' must be off|error|warn|info|debug|trace, got '{}'",
+                self.log_level
+            );
         }
         if !["system", "light", "dark"].contains(&self.theme.as_str()) {
-            bail!("config key 'theme' must be system|light|dark, got '{}'", self.theme);
+            bail!(
+                "config key 'theme' must be system|light|dark, got '{}'",
+                self.theme
+            );
         }
         if !self.ui_scale.is_finite() || !(0.8..=2.0).contains(&self.ui_scale) {
             bail!("config key 'ui_scale' must be between 0.8 and 2.0");

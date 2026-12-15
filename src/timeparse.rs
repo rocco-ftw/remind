@@ -113,7 +113,11 @@ pub fn parse_due_in<Tz: TimeZone>(
     if tokens[0] == "today" || tokens[0] == "tomorrow" {
         max_len(2)?;
         let t = time_at(1)?;
-        let day = if tokens[0] == "today" { today } else { today + Duration::days(1) };
+        let day = if tokens[0] == "today" {
+            today
+        } else {
+            today + Duration::days(1)
+        };
         return resolve(day.and_time(t));
     }
 
@@ -170,7 +174,10 @@ mod tests {
 
     // 2026-10-09 is a Friday.
     fn now() -> DateTime<FixedOffset> {
-        FixedOffset::east_opt(0).unwrap().with_ymd_and_hms(2026, 10, 9, 12, 0, 0).unwrap()
+        FixedOffset::east_opt(0)
+            .unwrap()
+            .with_ymd_and_hms(2026, 10, 9, 12, 0, 0)
+            .unwrap()
     }
     fn t9() -> NaiveTime {
         NaiveTime::from_hms_opt(9, 0, 0).unwrap()
@@ -191,29 +198,62 @@ mod tests {
 
     #[test]
     fn relative() {
-        assert_eq!(parse_due_in("in 2h", &now(), t9()).unwrap(), now() + Duration::hours(2));
-        assert_eq!(parse_due_in("45m", &now(), t9()).unwrap(), now() + Duration::minutes(45));
+        assert_eq!(
+            parse_due_in("in 2h", &now(), t9()).unwrap(),
+            now() + Duration::hours(2)
+        );
+        assert_eq!(
+            parse_due_in("45m", &now(), t9()).unwrap(),
+            now() + Duration::minutes(45)
+        );
     }
 
     #[test]
     fn clock_time_rolls_to_tomorrow() {
-        assert_eq!(fmt(parse_due_in("11:00", &now(), t9()).unwrap()), "2026-10-10 11:00");
-        assert_eq!(fmt(parse_due_in("14:30", &now(), t9()).unwrap()), "2026-10-09 14:30");
+        assert_eq!(
+            fmt(parse_due_in("11:00", &now(), t9()).unwrap()),
+            "2026-10-10 11:00"
+        );
+        assert_eq!(
+            fmt(parse_due_in("14:30", &now(), t9()).unwrap()),
+            "2026-10-09 14:30"
+        );
     }
 
     #[test]
     fn day_words() {
-        assert_eq!(fmt(parse_due_in("tomorrow", &now(), t9()).unwrap()), "2026-10-10 09:00");
-        assert_eq!(fmt(parse_due_in("tomorrow 08:15", &now(), t9()).unwrap()), "2026-10-10 08:15");
-        assert_eq!(fmt(parse_due_in("2026-12-01", &now(), t9()).unwrap()), "2026-12-01 09:00");
+        assert_eq!(
+            fmt(parse_due_in("tomorrow", &now(), t9()).unwrap()),
+            "2026-10-10 09:00"
+        );
+        assert_eq!(
+            fmt(parse_due_in("tomorrow 08:15", &now(), t9()).unwrap()),
+            "2026-10-10 08:15"
+        );
+        assert_eq!(
+            fmt(parse_due_in("2026-12-01", &now(), t9()).unwrap()),
+            "2026-12-01 09:00"
+        );
     }
 
     #[test]
     fn weekdays() {
-        assert_eq!(fmt(parse_due_in("friday 15:00", &now(), t9()).unwrap()), "2026-10-09 15:00");
-        assert_eq!(fmt(parse_due_in("friday 10:00", &now(), t9()).unwrap()), "2026-10-16 10:00");
-        assert_eq!(fmt(parse_due_in("next friday 15:00", &now(), t9()).unwrap()), "2026-10-16 15:00");
-        assert_eq!(fmt(parse_due_in("monday", &now(), t9()).unwrap()), "2026-10-12 09:00");
+        assert_eq!(
+            fmt(parse_due_in("friday 15:00", &now(), t9()).unwrap()),
+            "2026-10-09 15:00"
+        );
+        assert_eq!(
+            fmt(parse_due_in("friday 10:00", &now(), t9()).unwrap()),
+            "2026-10-16 10:00"
+        );
+        assert_eq!(
+            fmt(parse_due_in("next friday 15:00", &now(), t9()).unwrap()),
+            "2026-10-16 15:00"
+        );
+        assert_eq!(
+            fmt(parse_due_in("monday", &now(), t9()).unwrap()),
+            "2026-10-12 09:00"
+        );
     }
 
     #[test]

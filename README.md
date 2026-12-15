@@ -3,6 +3,7 @@
 [![Rust 2021](https://img.shields.io/badge/Rust-2021-orange?logo=rust)](https://www.rust-lang.org/)
 [![Platform Windows](https://img.shields.io/badge/platform-Windows-blue)](https://www.microsoft.com/windows)
 [![Version 0.1.0](https://img.shields.io/badge/version-0.1.0-green)](Cargo.toml)
+[![License MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A local-first reminder app for Windows, written entirely in Rust. One native
 binary painted with `winit` + `tiny-skia`, with text shaped by `cosmic-text` —
@@ -217,5 +218,4 @@ existing modules, and run `cargo test` before opening a pull request.
 
 ## License
 
-No license has been specified for this repository yet. Add a `LICENSE` file if
-you intend others to reuse the code.
+Licensed under the [MIT License](LICENSE) © 2026 Rocco FTW.

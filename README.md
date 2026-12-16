@@ -35,6 +35,8 @@ no WebView, no HTML, no CSS.
 
 - **Dashboard** with live counts (active, due today, overdue, repeating, next
   up), an overview bar, and Upcoming / Today / Done / All views.
+- **Smooth scrolling:** the dashboard, settings, and reminder dialog glide to
+  their scroll position instead of jumping with each wheel notch.
 - **Search, tag filters, and a compact card view** for browsing reminders.
 - **Reminder dialog** with a 12-hour time stepper, calendar picker,
   description, tags, repeat days, sound choice, and snooze preset.

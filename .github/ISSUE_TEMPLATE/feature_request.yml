@@ -33,15 +33,15 @@ body:
     id: area
     attributes:
       label: Area affected
-    options:
-      - Dashboard and reminders
-      - Reminder dialog and calendar
-      - Settings
-      - Notification popups
-      - System tray and autostart
-      - Sound
-      - Data and config (reminders.json / config.toml)
-      - Other
+      options:
+        - Dashboard and reminders
+        - Reminder dialog and calendar
+        - Settings
+        - Notification popups
+        - System tray and autostart
+        - Sound
+        - Data and config (reminders.json / config.toml)
+        - Other
     validations:
       required: true
   - type: checkboxes

@@ -37,35 +37,35 @@ body:
     id: area
     attributes:
       label: Area affected
-    options:
-      - Dashboard and reminders
-      - Reminder dialog and calendar
-      - Settings
-      - Notification popups
-      - System tray and autostart
-      - Sound
-      - Data and config (reminders.json / config.toml)
-      - Other
+      options:
+        - Dashboard and reminders
+        - Reminder dialog and calendar
+        - Settings
+        - Notification popups
+        - System tray and autostart
+        - Sound
+        - Data and config (reminders.json / config.toml)
+        - Other
     validations:
       required: true
   - type: dropdown
     id: windows
     attributes:
       label: Windows version
-    options:
-      - Windows 10
-      - Windows 11
-      - Other (mention the version below)
+      options:
+        - Windows 10
+        - Windows 11
+        - Other (mention the version below)
     validations:
       required: true
   - type: dropdown
     id: source
     attributes:
       label: How did you get Remind?
-    options:
-      - Built from source (cargo build --release)
-      - Release executable
-      - Other (say below)
+      options:
+        - Built from source (cargo build --release)
+        - Release executable
+        - Other (say below)
     validations:
       required: true
   - type: textarea

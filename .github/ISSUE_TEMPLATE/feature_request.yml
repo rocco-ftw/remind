@@ -1,0 +1,55 @@
+name: Feature request
+description: Suggest an improvement for Remind.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remind stays a single native Rust binary — no WebView or bundled web
+        UI. Requests that need one can't be built here.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do that Remind makes hard or impossible today?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: What you'd like to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you've tried, or other tools/features you've seen do this.
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area affected
+    options:
+      - Dashboard and reminders
+      - Reminder dialog and calendar
+      - Settings
+      - Notification popups
+      - System tray and autostart
+      - Sound
+      - Data and config (reminders.json / config.toml)
+      - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched the existing issues and didn't find a duplicate.
+        - label: This request does not require a WebView or bundled web UI.
+    validations:
+      required: true

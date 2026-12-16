@@ -1,0 +1,94 @@
+name: Bug report
+description: Something in Remind isn't working as expected.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please redact anything personal (reminder
+        messages, file paths with your username) from logs and screenshots
+        before pasting them here.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps, including reminder times/tags if relevant.
+      placeholder: |
+        1. Open Remind Settings
+        2. Scroll down with the mouse wheel
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area affected
+    options:
+      - Dashboard and reminders
+      - Reminder dialog and calendar
+      - Settings
+      - Notification popups
+      - System tray and autostart
+      - Sound
+      - Data and config (reminders.json / config.toml)
+      - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows version
+    options:
+      - Windows 10
+      - Windows 11
+      - Other (mention the version below)
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: How did you get Remind?
+    options:
+      - Built from source (cargo build --release)
+      - Release executable
+      - Other (say below)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: From %APPDATA%\remind\data\remind.log — redact personal reminder text first.
+      render: log
+    validations:
+      required: false
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshot or video
+      description: Link or attachment, if the bug is visual. Short screen recordings help for motion/timing bugs.
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched the existing issues and didn't find a duplicate.
+        - label: I removed personal reminder text from anything I pasted or attached.
+    validations:
+      required: true

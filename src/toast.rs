@@ -201,6 +201,10 @@ impl Layer {
                 DeleteDC(self.mem_dc);
                 self.mem_dc = ptr::null_mut();
             }
+            // No surface is live any more; don't leave stale dimensions that
+            // a later `present_at` could match against a null `bits`.
+            self.w = 0;
+            self.h = 0;
         }
     }
 
@@ -237,6 +241,12 @@ impl Layer {
             let dib = CreateDIBSection(screen, &info, 0, &mut bits, ptr::null_mut(), 0);
             ReleaseDC(ptr::null_mut(), screen);
             if self.mem_dc.is_null() || dib.is_null() || bits.is_null() {
+                // `dib` was created but never selected into `mem_dc` (that
+                // happens only on the success path below); delete it here or
+                // the partial failure leaks it.
+                if !dib.is_null() {
+                    DeleteObject(dib);
+                }
                 if !self.mem_dc.is_null() {
                     DeleteDC(self.mem_dc);
                     self.mem_dc = ptr::null_mut();
@@ -260,6 +270,14 @@ impl Layer {
         if (pixmap.width() != self.w || pixmap.height() != self.h)
             && !self.resize(pixmap.width(), pixmap.height())
         {
+            return false;
+        }
+        // Dimensions may match a stale surface whose `bits` were torn down;
+        // never write through a null pointer.
+        if self.bits.is_null() && !self.resize(pixmap.width(), pixmap.height()) {
+            return false;
+        }
+        if self.bits.is_null() {
             return false;
         }
         let count = self.w as usize * self.h as usize;

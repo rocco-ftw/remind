@@ -99,6 +99,7 @@ extern "system" {
 #[link(name = "user32")]
 extern "system" {
     fn CallWindowProcW(prev: isize, hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
+    fn DefWindowProcW(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
     fn SendMessageW(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
     fn PostMessageW(hwnd: isize, msg: u32, w: usize, l: isize) -> i32;
     fn SetForegroundWindow(hwnd: isize) -> i32;
@@ -169,6 +170,12 @@ pub fn reinstall() -> bool {
 /// Adds the tray icon. Returns `false` when the shell refuses it, in which
 /// case closing the window must quit (same fallback as the Tauri build).
 pub fn install(hwnd: isize) -> bool {
+    // Idempotent: subclassing twice would store our own `wndproc` as the
+    // previous proc and recurse. Once a window is installed, just report
+    // whether its tray icon is live.
+    if MAIN_HWND.load(Ordering::SeqCst) != 0 {
+        return enabled();
+    }
     unsafe {
         let created = wide("TaskbarCreated");
         TASKBAR_CREATED.store(RegisterWindowMessageW(created.as_ptr()), Ordering::SeqCst);
@@ -177,6 +184,11 @@ pub fn install(hwnd: isize) -> bool {
             GWLP_WNDPROC,
             wndproc as *const () as isize,
         );
+        if prev == 0 {
+            // Subclassing failed; don't remember 0 as a callable previous
+            // proc, and leave `MAIN_HWND` unset so a retry can succeed.
+            return false;
+        }
         PREV_PROC.store(prev, Ordering::SeqCst);
         MAIN_HWND.store(hwnd, Ordering::SeqCst);
     }
@@ -267,5 +279,9 @@ unsafe extern "system" fn wndproc(hwnd: isize, msg: u32, w: usize, l: isize) -> 
         return 0;
     }
     let prev = PREV_PROC.load(Ordering::SeqCst);
-    CallWindowProcW(prev, hwnd, msg, w, l)
+    if prev == 0 {
+        DefWindowProcW(hwnd, msg, w, l)
+    } else {
+        CallWindowProcW(prev, hwnd, msg, w, l)
+    }
 }

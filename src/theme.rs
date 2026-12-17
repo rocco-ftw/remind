@@ -5,7 +5,9 @@
 
 use tiny_skia::Color;
 
-// CSS design tokens kept 1:1 with app/src/styles.css; some are currently unused.
+// CSS design tokens kept 1:1 with app/src/styles.css. Currently unused:
+// surface, raise, btn_hover, brand_hi, green, blue_bg, green_bg, amber_bg,
+// ring. Kept deliberately for token parity; delete here as the CSS drops them.
 #[allow(dead_code)]
 #[derive(Clone, Copy)]
 pub struct Theme {

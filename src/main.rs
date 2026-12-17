@@ -172,6 +172,7 @@ impl App {
             .as_ref()
             .and_then(|p| crate::config::Config::load(p).ok())
             .unwrap_or_default();
+        init_log(&cfg.log_level);
         let default_time = cfg
             .default_time_of_day()
             .unwrap_or_else(|_| NaiveTime::from_hms_opt(9, 0, 0).unwrap());
@@ -214,6 +215,12 @@ impl App {
             toasts: Vec::new(),
             toast_queue,
         }
+    }
+
+    /// Window scale factor times the configured `ui_scale`. Toast windows
+    /// are sized physically at creation, so they keep the system scale.
+    fn effective_scale(&self, window: &Window) -> f32 {
+        window.scale_factor() as f32 * self.cfg.ui_scale
     }
 
     /// The theme to paint. `system` asks winit, which reads the Windows
@@ -476,7 +483,7 @@ impl App {
         if size.width == 0 || size.height == 0 {
             return;
         }
-        let scale = window.scale_factor() as f32;
+        let scale = self.effective_scale(&window);
         self.scale = scale;
 
         let Some(mut canvas) = Canvas::new(size.width, size.height, scale) else {
@@ -703,7 +710,6 @@ impl App {
         f.saved = false;
         f.saved_at = None;
         f.error = None;
-        f.loaded = true;
     }
 
     fn save_settings(&mut self) {
@@ -957,7 +963,6 @@ impl App {
                         c.id = db.alloc_id()?;
                         c.fired = false;
                         c.snoozed_count = 0;
-                        c.last_fired = None;
                         c.created = Some(now);
                         if c.due <= now {
                             c.due = now + ChronoDuration::minutes(10);
@@ -1233,7 +1238,7 @@ impl ApplicationHandler for App {
             window.set_visible(true);
         }
 
-        self.scale = window.scale_factor() as f32;
+        self.scale = self.effective_scale(&window);
         self.window = Some(window.clone());
         self.context = Some(context);
         self.surface = Some(surface);
@@ -1541,9 +1546,9 @@ fn window_icon() -> Option<Icon> {
 
 /// A windows-subsystem binary has no console, so warnings and errors go to a
 /// log file next to the reminder store instead of stderr.
-fn init_log() {
+fn init_log(level: &str) {
     let mut builder =
-        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"));
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(level));
     if let Ok(store_path) = crate::store::default_data_path() {
         if let Some(dir) = store_path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -1560,7 +1565,6 @@ fn init_log() {
 }
 
 fn main() {
-    init_log();
     let event_loop = EventLoop::new().expect("event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = App::new();

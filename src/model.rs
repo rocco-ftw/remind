@@ -30,8 +30,6 @@ pub struct Reminder {
     #[serde(default)]
     pub snoozed_count: u32,
     #[serde(default)]
-    pub last_fired: Option<DateTime<Local>>,
-    #[serde(default)]
     pub description: String,
     /// 0 = Sunday .. 6 = Saturday. Non-empty means "repeat on these days".
     #[serde(default)]
@@ -85,7 +83,6 @@ impl Reminder {
             created: None,
             tags: Vec::new(),
             snoozed_count: 0,
-            last_fired: None,
             description: description.to_string(),
             repeat_days: Vec::new(),
             sound: default_sound(),
@@ -96,7 +93,6 @@ impl Reminder {
     /// Mark as handled. One-shot reminders become fired. Repeating reminders
     /// skip to the next slot in the future (no burst of missed intervals).
     pub fn complete(&mut self, now: DateTime<Local>) {
-        self.last_fired = Some(now);
         if !self.repeat_days.is_empty() {
             match next_on_days(&self.repeat_days, now, self.due.time(), now) {
                 Some(n) => {
@@ -222,7 +218,6 @@ impl Db {
             created: Some(now),
             tags: n.tags,
             snoozed_count: 0,
-            last_fired: None,
             description: n.description.trim().to_string(),
             repeat_days: n.repeat_days,
             sound: n.sound,
@@ -232,7 +227,7 @@ impl Db {
     }
 
     // Test helper used by unit tests in daemon.rs and store.rs.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn add(
         &mut self,
         message: &str,

@@ -5,7 +5,7 @@
 //! metrics match the browser at 100% zoom.
 
 use cosmic_text::{
-    Align, Attrs, Buffer, Color as CColor, Family, FontSystem, Metrics, Shaping, SwashCache, Weight,
+    Attrs, Buffer, Color as CColor, Family, FontSystem, Metrics, Shaping, SwashCache, Weight,
 };
 use tiny_skia::Color;
 
@@ -43,7 +43,6 @@ pub struct TextStyle<'a> {
     pub max_width: Option<f32>,
     pub ellipsis: bool,
     pub wrap: bool,
-    pub align: Option<Align>,
 }
 
 impl<'a> TextStyle<'a> {
@@ -58,7 +57,6 @@ impl<'a> TextStyle<'a> {
             max_width: None,
             ellipsis: false,
             wrap: false,
-            align: None,
         }
     }
 
@@ -107,7 +105,6 @@ struct TextKey {
     letter_spacing: u32,
     line_height: u32,
     max_width: Option<u32>,
-    align: u8,
     wrap: bool,
     scale: u32,
     color: [u8; 3],
@@ -121,12 +118,6 @@ struct Cached {
 }
 
 const CACHE_MAX: usize = 4096;
-
-/// Debug counters, only read when `REMIND_FRAME_DEBUG` is set.
-pub static STAT_BUILDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub static STAT_DRAWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub static STAT_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-pub static STAT_PX: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub struct TextSystem {
     fs: FontSystem,
@@ -177,14 +168,6 @@ impl TextSystem {
             Family::Fantasy => 7,
             Family::Name(_) => 8,
         };
-        let align = match s.align {
-            None => 0,
-            Some(Align::Left) => 1,
-            Some(Align::Right) => 2,
-            Some(Align::Center) => 3,
-            Some(Align::Justified) => 4,
-            Some(Align::End) => 5,
-        };
         let c = s.color.to_color_u8();
         TextKey {
             text: text.to_string(),
@@ -194,7 +177,6 @@ impl TextSystem {
             letter_spacing: s.letter_spacing.to_bits(),
             line_height: s.line_height.to_bits(),
             max_width: s.max_width.map(f32::to_bits),
-            align,
             wrap: s.wrap,
             scale: scale.to_bits(),
             color: [c.red(), c.green(), c.blue()],
@@ -207,10 +189,7 @@ impl TextSystem {
         let key = Self::key(text, s, scale);
         let cached = match self.shaped.remove(&key) {
             Some(c) => c,
-            None => {
-                STAT_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                self.build(text, s, scale)
-            }
+            None => self.build(text, s, scale),
         };
         (key, cached)
     }
@@ -279,7 +258,7 @@ impl TextSystem {
             .weight(s.weight)
             .color(CColor::rgba(color.red(), color.green(), color.blue(), 255))
             .letter_spacing(tracking_em);
-        b.set_text(text, &attrs, Shaping::Advanced, s.align);
+        b.set_text(text, &attrs, Shaping::Advanced, None);
         b.shape_until_scroll(&mut self.fs, false);
         b
     }
@@ -297,12 +276,16 @@ impl TextSystem {
         }
     }
 
+    fn empty_metrics(s: &TextStyle) -> TextMetrics {
+        TextMetrics {
+            width: 0.0,
+            height: s.size * s.line_height,
+        }
+    }
+
     pub fn measure(&mut self, text: &str, s: &TextStyle, scale: f32) -> TextMetrics {
         if text.is_empty() {
-            return TextMetrics {
-                width: 0.0,
-                height: s.size * s.line_height,
-            };
+            return Self::empty_metrics(s);
         }
         let (key, cached) = self.shaped(text, s, scale);
         let m = cached.metrics;
@@ -320,13 +303,9 @@ impl TextSystem {
         s: &TextStyle,
     ) -> TextMetrics {
         if text.is_empty() {
-            return TextMetrics {
-                width: 0.0,
-                height: s.size * s.line_height,
-            };
+            return Self::empty_metrics(s);
         }
         let scale = c.scale;
-        let t0 = std::time::Instant::now();
         let (key, mut cached) = self.shaped(text, s, scale);
         let m = cached.metrics;
 
@@ -346,7 +325,6 @@ impl TextSystem {
         let debug = std::env::var_os("REMIND_TEXT_DEBUG").is_some();
         let mut min_gy = i32::MAX;
         let mut min_gx = i32::MAX;
-        let mut px = 0u64;
         cached.buffer.draw(
             &mut self.fs,
             &mut self.cache,
@@ -356,16 +334,9 @@ impl TextSystem {
                     min_gy = min_gy.min(gy);
                     min_gx = min_gx.min(gx);
                 }
-                px += 1;
                 c.blend_u8(ox + gx, oy + gy, col.r(), col.g(), col.b(), col.a());
             },
         );
-        STAT_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        STAT_NS.fetch_add(
-            t0.elapsed().as_nanos() as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        STAT_PX.fetch_add(px, std::sync::atomic::Ordering::Relaxed);
         if debug {
             eprintln!(
                 "[text] {:?} size={} y={} lh={} a={} d={} base={} line_y={} oy={} gx={} gy={} w={}",

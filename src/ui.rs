@@ -235,7 +235,6 @@ struct Chip {
 pub struct Card {
     pub id: u64,
     rect: R,
-    head: R,
     check: R,
     title: R,
     title_text: String,
@@ -248,7 +247,6 @@ pub struct Card {
     desc_rect: Option<R>,
     desc: String,
     desc_none: bool,
-    foot: R,
     minis: Vec<(Mini, R)>,
     status: Status,
     overdue: bool,
@@ -266,7 +264,6 @@ impl Card {
             r.y += dy;
         }
         s(&mut self.rect, dx, dy);
-        s(&mut self.head, dx, dy);
         s(&mut self.check, dx, dy);
         s(&mut self.title, dx, dy);
         s(&mut self.actions, dx, dy);
@@ -288,7 +285,6 @@ impl Card {
         if let Some(r) = &mut self.desc_rect {
             s(r, dx, dy);
         }
-        s(&mut self.foot, dx, dy);
         for (_, r) in &mut self.minis {
             s(r, dx, dy);
         }
@@ -389,6 +385,22 @@ pub const SOUNDS: [(&str, &str); 5] = [
     ("digital", "Digital"),
     ("silent", "Silent"),
 ];
+
+// The keys above must stay in step with the validated list in `model`
+// (byte-wise compare: `&str` equality isn't usable in const context).
+const _: () = {
+    let mut i = 0;
+    while i < SOUNDS.len() {
+        let (a, b) = (SOUNDS[i].0.as_bytes(), crate::model::SOUNDS[i].as_bytes());
+        assert!(a.len() == b.len());
+        let mut j = 0;
+        while j < a.len() {
+            assert!(a[j] == b[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+};
 
 pub const SNOOZES: [(i64, &str); 5] = [
     (300, "5 minutes"),
@@ -602,7 +614,6 @@ pub struct SettingsForm {
     pub poll: Input,
     pub focus: Option<usize>,
     pub autostart: bool,
-    pub loaded: bool,
     pub saved: bool,
     pub saved_at: Option<std::time::Instant>,
     pub error: Option<String>,
@@ -610,7 +621,6 @@ pub struct SettingsForm {
 
 #[derive(Default)]
 pub struct Layout {
-    pub side: R,
     pub brand: R,
     pub nav_dash: R,
     pub nav_settings: R,
@@ -625,11 +635,8 @@ pub struct Layout {
     pub btn_test: R,
     pub btn_new: R,
     pub scroll: R,
-    /// Content box of `.scroll` (inside padding and the scrollbar gutter).
-    pub content: R,
     pub stats: Vec<R>,
     pub queue: R,
-    pub tabsbar: R,
     pub seg: R,
     pub tab_rects: Vec<(Tab, R)>,
     pub fold: R,
@@ -735,7 +742,6 @@ pub struct SettingsLayout {
     pub save: R,
     pub error: Option<R>,
     pub sep: [f32; 2],
-    pub end: f32,
 }
 
 impl Layout {
@@ -1227,8 +1233,6 @@ pub struct Ui {
     pub settings_form: SettingsForm,
     pub search_focus: bool,
     pub toast: Option<(String, std::time::Instant)>,
-    /// `max-width: 760px`: sidebar is a top bar, cards single-column.
-    pub stacked: bool,
     /// `bulkArmed` in the webview build: first Delete click arms, second deletes.
     pub bulk_armed: bool,
     pub bulk_armed_at: Option<std::time::Instant>,
@@ -1283,7 +1287,6 @@ impl Ui {
             settings_form: SettingsForm::default(),
             search_focus: false,
             toast: None,
-            stacked: false,
             bulk_armed: false,
             bulk_armed_at: None,
             caret_epoch: std::time::Instant::now(),
@@ -1525,7 +1528,6 @@ impl Ui {
         let compact_stats = w <= 1180.0;
         let compact_head = w <= 1100.0;
         let stacked = w <= 760.0;
-        self.stacked = stacked;
 
         let (main_x, main_w) = if stacked {
             (0.0, w)
@@ -1598,7 +1600,6 @@ impl Ui {
         if stacked {
             // `.side` becomes a horizontal 57px bar: brand, Dashboard, Settings,
             // then each tag; counts, the TAGS label and the next block are hidden.
-            l.side = R::new(0.0, 0.0, w, STACK_TOP);
             let brand_text = self
                 .text
                 .measure(
@@ -1637,7 +1638,6 @@ impl Ui {
                 x += tw + 4.0;
             }
         } else {
-            l.side = R::new(0.0, 0.0, SIDEBAR, h);
             l.brand = R::new(12.0, 14.0, 219.0, 38.0);
             let nav_dash_y = 14.0 + 38.0 + 16.0 + 2.0;
             l.nav_dash = R::new(12.0, nav_dash_y, 219.0, 34.0);
@@ -1809,7 +1809,6 @@ impl Ui {
         let tabs_top = tabs_top0 - scroll;
         let cards_top = cards_top0 - scroll;
 
-        l.content = R::new(content_x, scroll_y - scroll, content_w, content_h);
         l.cards = cards;
 
         let col_w = (content_w - 4.0 * stat_gap) / 5.0;
@@ -1823,7 +1822,7 @@ impl Ui {
         }
 
         l.queue = R::new(content_x, queue_top, content_w, 71.5);
-        l.tabsbar = R::new(content_x, tabs_top, content_w, 36.0);
+
         let mut sum_bw = 0.0;
         let mut sx = content_x + 4.0;
         for tab in Tab::ALL {
@@ -2064,7 +2063,6 @@ impl Ui {
             form_w,
             top_w,
             head_line: top + head_h - 1.0 - scroll,
-            end: 0.0,
             ..SettingsLayout::default()
         };
         let mut y = top + head_h + 26.0 - scroll;
@@ -2115,8 +2113,6 @@ impl Ui {
         y += 4.0;
         let sw = btn(self, "Save");
         s.save = R::new(form_x, y, sw, 36.0);
-        y += 36.0;
-        s.end = y;
 
         let thumb = if gutter > 0.0 {
             let track = R::new(main_x + main_w - 12.0, top, 12.0, view_h);
@@ -2514,7 +2510,6 @@ impl Ui {
         let mut yy = y + border + pad;
 
         let head_h = 21.75;
-        let head = R::new(cx, yy, cw, head_h);
         let check = R::new(cx, yy + (head_h - 16.0) / 2.0, 16.0, 16.0);
         let title = R::new(cx + 24.0, yy, cw - 24.0, head_h);
         yy += head_h + 12.0;
@@ -2534,7 +2529,7 @@ impl Ui {
         let n = acts.len() as f32;
         let box_w = 46.0 + n * 27.0 + (n - 1.0) + 3.0;
         let box_x = (x + w - 14.0) - box_w;
-        let box_y = head.y + head_h / 2.0 - 16.5;
+        let box_y = yy + head_h / 2.0 - 16.5;
         let actions = R::new(box_x, box_y, box_w, 33.0);
         let mut action_rects = Vec::with_capacity(acts.len());
         for (k, a) in acts.iter().enumerate() {
@@ -2646,7 +2641,6 @@ impl Ui {
         };
 
         // `.card-foot`: the mini snooze buttons are right-aligned.
-        let foot = R::new(cx, yy, cw, 29.25);
         let specs = [
             (Mini::Plus10m, "+10m"),
             (Mini::Plus1h, "+1h"),
@@ -2682,7 +2676,6 @@ impl Ui {
         let card = Card {
             id: r.id,
             rect: R::new(x, y, w, card_h),
-            head,
             check,
             title,
             title_text: r.message.clone(),
@@ -2695,7 +2688,6 @@ impl Ui {
             desc_rect,
             desc,
             desc_none,
-            foot,
             minis,
             status,
             overdue,

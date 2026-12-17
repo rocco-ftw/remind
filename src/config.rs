@@ -42,7 +42,7 @@ impl Config {
             Some(p) => Ok(p),
             None => {
                 let d = ProjectDirs::from("", "", "remind")
-                    .ok_or_else(|| anyhow!("cannot determine a config directory; pass --config"))?;
+                    .ok_or_else(|| anyhow!("cannot determine a config directory"))?;
                 Ok(d.config_dir().join("config.toml"))
             }
         }

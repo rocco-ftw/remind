@@ -12,7 +12,7 @@ use crate::model::Db;
 
 pub fn default_data_path() -> Result<PathBuf> {
     let d = ProjectDirs::from("", "", "remind")
-        .ok_or_else(|| anyhow!("cannot determine a data directory; pass --data-file"))?;
+        .ok_or_else(|| anyhow!("cannot determine a data directory"))?;
     Ok(d.data_dir().join("reminders.json"))
 }
 

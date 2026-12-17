@@ -105,25 +105,25 @@ impl Theme {
     }
 
     /// Light palette. Deliberately diverges from the stylesheet's pure-white
-    /// canvas: a soft gray canvas (#f3f3f3, matched in `paint_chrome`) lets
-    /// white cards and panels separate from the background, with stronger
+    /// canvas: a gray canvas (#e7e8e8, matched in `paint_chrome`) lets white
+    /// cards and panels separate from the background, with stronger
     /// hairlines and darker secondary text than the CSS tokens.
     pub fn light() -> Theme {
         Theme {
             dark: false,
-            bg: rgb(0xf3f3f3),
+            bg: rgb(0xe7e8e8),
             surface: rgb(0xfbfbfb),
             raise: rgb(0xf4f4f5),
             panel_top: rgb(0xffffff),
-            panel_bottom: rgb(0xe9eaea),
-            surface_fade: rgba(243, 243, 243, 0.97),
+            panel_bottom: rgb(0xdedfdf),
+            surface_fade: rgba(231, 232, 232, 0.97),
             hover: rgba(0, 0, 0, 0.055),
             select: rgba(0, 0, 0, 0.10),
-            line: rgba(0, 0, 0, 0.13),
-            line_strong: rgba(0, 0, 0, 0.26),
+            line: rgba(0, 0, 0, 0.17),
+            line_strong: rgba(0, 0, 0, 0.32),
             ink: rgb(0x0a0a0a),
-            muted: rgb(0x5f6366),
-            faint: rgb(0x666b6f),
+            muted: rgb(0x50555a),
+            faint: rgb(0x5f6468),
             btn_bg: rgb(0x0a0a0a),
             btn_fg: rgb(0xffffff),
             btn_hover: rgb(0x2a2a2a),

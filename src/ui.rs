@@ -5198,7 +5198,10 @@ fn paint_chrome(pixmap: &mut Pixmap, w: u32, h: u32, scale: f32, t: &Theme, stac
 
     // Light canvas is a soft gray (see `Theme::light`), not pure white, so
     // white cards separate from it.
-    let bg = if t.dark { 0.0f32 } else { 243.0f32 };
+    let bg = if t.dark { 0.0f32 } else { 231.0f32 };
+    // Sidebar/top-bar wash strength: barely-there in dark mode, a clearly
+    // deeper tone than the canvas in light mode.
+    let wash_a = if t.dark { 0.014 } else { 0.032 };
     let fg = if t.dark { 255.0f32 } else { 0.0f32 };
 
     for py in 0..h {
@@ -5212,7 +5215,7 @@ fn paint_chrome(pixmap: &mut Pixmap, w: u32, h: u32, scale: f32, t: &Theme, stac
             if stacked {
                 if py < top_px {
                     // The 57px `.side` keeps its own top-down wash.
-                    let a = 0.014 * (1.0 - ly / (0.42 * STACK_TOP)).max(0.0);
+                    let a = wash_a * (1.0 - ly / (0.42 * STACK_TOP)).max(0.0);
                     r = fg * a + r * (1.0 - a);
                     g = fg * a + g * (1.0 - a);
                     b = fg * a + b * (1.0 - a);
@@ -5227,7 +5230,7 @@ fn paint_chrome(pixmap: &mut Pixmap, w: u32, h: u32, scale: f32, t: &Theme, stac
                 }
             } else if px < side_px {
                 // linear-gradient(180deg, rgba(255,255,255,0.014), transparent 42%)
-                let a = 0.014 * (1.0 - ly / (0.42 * logical_h)).max(0.0);
+                let a = wash_a * (1.0 - ly / (0.42 * logical_h)).max(0.0);
                 r = fg * a + r * (1.0 - a);
                 g = fg * a + g * (1.0 - a);
                 b = fg * a + b * (1.0 - a);

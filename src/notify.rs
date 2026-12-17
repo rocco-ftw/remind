@@ -48,10 +48,7 @@ pub struct MockNotifier {
 #[cfg(test)]
 impl Notifier for MockNotifier {
     fn notify(&self, _title: &str, body: &str) -> Result<()> {
-        self.sent
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push(body.to_string());
+        crate::util::lock_or_recover(&self.sent).push(body.to_string());
         Ok(())
     }
 }

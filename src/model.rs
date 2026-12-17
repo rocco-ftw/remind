@@ -90,6 +90,13 @@ impl Reminder {
         }
     }
 
+    /// Postpone to `due`, counting the snooze.
+    pub fn apply_snooze(&mut self, due: DateTime<Local>) {
+        self.due = due;
+        self.fired = false;
+        self.snoozed_count = self.snoozed_count.saturating_add(1);
+    }
+
     /// Mark as handled. One-shot reminders become fired. Repeating reminders
     /// skip to the next slot in the future (no burst of missed intervals).
     pub fn complete(&mut self, now: DateTime<Local>) {

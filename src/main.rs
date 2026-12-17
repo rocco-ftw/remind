@@ -108,10 +108,7 @@ impl Notifier for PopupNotifier {
     }
 
     fn fire(&self, r: &Reminder) -> anyhow::Result<()> {
-        self.queue
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push(r.clone());
+        crate::util::lock_or_recover(&self.queue).push(r.clone());
         Ok(())
     }
 }
@@ -161,6 +158,15 @@ impl FrameStats {
             );
         }
         *self = FrameStats::default();
+    }
+}
+
+/// Accumulates wheel `dy` into a scroll target; pixel deltas (trackpads)
+/// also move the displayed offset directly.
+fn scroll_by(cur: &mut f32, tgt: &mut f32, dy: f32, smooth: bool) {
+    *tgt += dy;
+    if !smooth {
+        *cur = *tgt;
     }
 }
 
@@ -259,7 +265,7 @@ impl App {
     /// Moves queued firings onto the UI thread and opens their popups.
     fn drain_toasts(&mut self, event_loop: &ActiveEventLoop) {
         let pending: Vec<Reminder> = {
-            let mut q = self.toast_queue.lock().unwrap_or_else(|p| p.into_inner());
+            let mut q = crate::util::lock_or_recover(&self.toast_queue);
             std::mem::take(&mut *q)
         };
         for r in pending {
@@ -457,17 +463,13 @@ impl App {
             if r.repeat_secs.is_some() || !r.repeat_days.is_empty() {
                 let mut snoozed = r.clone();
                 snoozed.id = db.alloc_id()?;
-                snoozed.due = until;
-                snoozed.fired = false;
+                snoozed.apply_snooze(until);
                 snoozed.repeat_secs = None;
                 snoozed.repeat_days.clear();
-                snoozed.snoozed_count = r.snoozed_count.saturating_add(1);
                 snoozed.created = Some(now);
                 db.reminders.push(snoozed);
             } else if let Some(x) = db.reminders.iter_mut().find(|x| x.id == r.id) {
-                x.due = until;
-                x.fired = false;
-                x.snoozed_count = x.snoozed_count.saturating_add(1);
+                x.apply_snooze(until);
             }
             Ok(())
         });
@@ -579,9 +581,7 @@ impl App {
         }
         self.mutate(move |db, _| {
             for r in db.reminders.iter_mut().filter(|r| r.id == id) {
-                r.due = due;
-                r.fired = false;
-                r.snoozed_count = r.snoozed_count.saturating_add(1);
+                r.apply_snooze(due);
             }
             Ok(())
         });
@@ -810,23 +810,29 @@ impl App {
             {
                 self.step_minute(step);
             } else {
-                self.ui.dialog_scroll_target += dy;
-                if !smooth {
-                    self.ui.dialog_scroll = self.ui.dialog_scroll_target;
-                }
+                scroll_by(
+                    &mut self.ui.dialog_scroll,
+                    &mut self.ui.dialog_scroll_target,
+                    dy,
+                    smooth,
+                );
                 scrolled = true;
             }
         } else if l.settings.is_some() {
-            self.ui.settings_scroll_target += dy;
-            if !smooth {
-                self.ui.settings_scroll = self.ui.settings_scroll_target;
-            }
+            scroll_by(
+                &mut self.ui.settings_scroll,
+                &mut self.ui.settings_scroll_target,
+                dy,
+                smooth,
+            );
             scrolled = true;
         } else {
-            self.ui.page_scroll_target += dy;
-            if !smooth {
-                self.ui.page_scroll = self.ui.page_scroll_target;
-            }
+            scroll_by(
+                &mut self.ui.page_scroll,
+                &mut self.ui.page_scroll_target,
+                dy,
+                smooth,
+            );
             scrolled = true;
         }
         if scrolled {
@@ -1002,9 +1008,7 @@ impl App {
                 };
                 self.mutate(move |db, _| {
                     for r in db.reminders.iter_mut().filter(|r| ids.contains(&r.id)) {
-                        r.due = due;
-                        r.fired = false;
-                        r.snoozed_count = r.snoozed_count.saturating_add(1);
+                        r.apply_snooze(due);
                     }
                     Ok(())
                 });

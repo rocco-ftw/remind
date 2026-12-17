@@ -745,6 +745,26 @@ pub struct SettingsLayout {
 }
 
 impl Layout {
+    /// Sidebar chrome (brand, nav, tags) shared by the settings and
+    /// dashboard hit paths.
+    fn hit_sidebar(&self, x: f32, y: f32) -> Option<Action> {
+        if self.brand.contains(x, y) {
+            return Some(Action::Brand);
+        }
+        if self.nav_dash.contains(x, y) {
+            return Some(Action::Dashboard);
+        }
+        if self.nav_settings.contains(x, y) {
+            return Some(Action::Settings);
+        }
+        for (name, r) in &self.tags {
+            if r.contains(x, y) {
+                return Some(Action::Tag(name.clone()));
+            }
+        }
+        None
+    }
+
     pub fn hit(&self, x: f32, y: f32, hovered_card: Option<u64>) -> Option<Action> {
         // A modal dialog swallows everything underneath it.
         if let Some(d) = &self.dialog {
@@ -869,35 +889,13 @@ impl Layout {
             if s.save.contains(x, y) {
                 return Some(Action::SetSave);
             }
-            if self.brand.contains(x, y) {
-                return Some(Action::Brand);
-            }
-            if self.nav_dash.contains(x, y) {
-                return Some(Action::Dashboard);
-            }
-            if self.nav_settings.contains(x, y) {
-                return Some(Action::Settings);
-            }
-            for (name, r) in &self.tags {
-                if r.contains(x, y) {
-                    return Some(Action::Tag(name.clone()));
-                }
+            if let Some(a) = self.hit_sidebar(x, y) {
+                return Some(a);
             }
             return None;
         }
-        if self.brand.contains(x, y) {
-            return Some(Action::Brand);
-        }
-        if self.nav_dash.contains(x, y) {
-            return Some(Action::Dashboard);
-        }
-        if self.nav_settings.contains(x, y) {
-            return Some(Action::Settings);
-        }
-        for (name, r) in &self.tags {
-            if r.contains(x, y) {
-                return Some(Action::Tag(name.clone()));
-            }
+        if let Some(a) = self.hit_sidebar(x, y) {
+            return Some(a);
         }
         if self.search.contains(x, y) {
             return Some(Action::Search);
@@ -1152,13 +1150,7 @@ fn panel_color(t: &Theme, y: f32, y0: f32, y1: f32) -> Color {
     } else {
         0.0
     };
-    let mix = |a: f32, b: f32| a + (b - a) * k;
-    Color::from_rgba8(
-        (mix(t.panel_top.red(), t.panel_bottom.red()) * 255.0).round() as u8,
-        (mix(t.panel_top.green(), t.panel_bottom.green()) * 255.0).round() as u8,
-        (mix(t.panel_top.blue(), t.panel_bottom.blue()) * 255.0).round() as u8,
-        255,
-    )
+    lerp_color(t.panel_top, t.panel_bottom, k)
 }
 
 /// Device-pixel snapping, matching Chrome's border rasterization.
@@ -3276,7 +3268,7 @@ impl Ui {
         for (i, (label, n, color)) in items.iter().enumerate() {
             let dot = R::new(x, ly + 7.0, 6.0, 6.0);
             if i == 0 {
-                c.fill_rr_hgrad(dot, 3.0, rgba(63, 182, 247, 0.55), t.brand);
+                c.fill_rr_hgrad_stops(dot, 3.0, &[(0.0, rgba(63, 182, 247, 0.55)), (1.0, t.brand)]);
             } else {
                 c.circle(dot.x + 3.0, dot.y + 3.0, 3.0, *color);
             }
@@ -3310,11 +3302,10 @@ impl Ui {
         for (i, w) in widths.iter().enumerate() {
             if *w > 0.5 {
                 if i == 0 {
-                    c.fill_rr_hgrad(
+                    c.fill_rr_hgrad_stops(
                         R::new(bx, bar.y, *w, bar.h),
                         3.0,
-                        rgba(63, 182, 247, 0.55),
-                        t.brand,
+                        &[(0.0, rgba(63, 182, 247, 0.55)), (1.0, t.brand)],
                     );
                 } else {
                     c.fill_rr(

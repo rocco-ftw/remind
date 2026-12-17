@@ -154,12 +154,46 @@ impl Canvas {
             .fill_rect(rect, &paint, Transform::identity(), None);
     }
 
+    fn fill_path_color(&mut self, path: &Path, color: Color) {
+        let mut paint = Paint::default();
+        paint.set_color(color);
+        self.pixmap
+            .fill_path(path, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+
     pub fn fill_rr(&mut self, r: R, radius: f32, color: Color) {
         let Some(path) = self.rr_path(r, radius) else {
             return;
         };
-        let mut paint = Paint::default();
-        paint.set_color(color);
+        self.fill_path_color(&path, color);
+    }
+
+    fn fill_rr_grad(&mut self, r: R, radius: f32, horizontal: bool, stops: &[(f32, Color)]) {
+        let Some(path) = self.rr_path(r, radius) else {
+            return;
+        };
+        let (x0, y0, x1, y1) = if horizontal {
+            (self.p(r.x), self.p(r.y), self.p(r.right()), self.p(r.y))
+        } else {
+            (self.p(r.x), self.p(r.y), self.p(r.x), self.p(r.bottom()))
+        };
+        let stops: Vec<GradientStop> = stops
+            .iter()
+            .map(|(p, c)| GradientStop::new(*p, *c))
+            .collect();
+        let Some(shader) = LinearGradient::new(
+            Point::from_xy(x0, y0),
+            Point::from_xy(x1, y1),
+            stops,
+            SpreadMode::Pad,
+            Transform::identity(),
+        ) else {
+            return;
+        };
+        let paint = Paint {
+            shader,
+            ..Default::default()
+        };
         self.pixmap.fill_path(
             &path,
             &paint,
@@ -171,58 +205,7 @@ impl Canvas {
 
     /// Vertical `linear-gradient(180deg, top, bottom)` clipped to a rounded rect.
     pub fn fill_rr_vgrad(&mut self, r: R, radius: f32, top: Color, bottom: Color) {
-        let Some(path) = self.rr_path(r, radius) else {
-            return;
-        };
-        let (x0, y0, y1) = (self.p(r.x), self.p(r.y), self.p(r.bottom()));
-        let Some(shader) = LinearGradient::new(
-            Point::from_xy(x0, y0),
-            Point::from_xy(x0, y1),
-            vec![GradientStop::new(0.0, top), GradientStop::new(1.0, bottom)],
-            SpreadMode::Pad,
-            Transform::identity(),
-        ) else {
-            return;
-        };
-        let paint = Paint {
-            shader,
-            ..Default::default()
-        };
-        self.pixmap.fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
-    }
-
-    /// Horizontal gradient clipped to a rounded rect.
-    pub fn fill_rr_hgrad(&mut self, r: R, radius: f32, left: Color, right: Color) {
-        let Some(path) = self.rr_path(r, radius) else {
-            return;
-        };
-        let (x0, x1, y0) = (self.p(r.x), self.p(r.right()), self.p(r.y));
-        let Some(shader) = LinearGradient::new(
-            Point::from_xy(x0, y0),
-            Point::from_xy(x1, y0),
-            vec![GradientStop::new(0.0, left), GradientStop::new(1.0, right)],
-            SpreadMode::Pad,
-            Transform::identity(),
-        ) else {
-            return;
-        };
-        let paint = Paint {
-            shader,
-            ..Default::default()
-        };
-        self.pixmap.fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
+        self.fill_rr_grad(r, radius, false, &[(0.0, top), (1.0, bottom)]);
     }
 
     /// Even-odd fill of `outer` minus `inner`, i.e. a 1px ring with rounded corners.
@@ -258,34 +241,7 @@ impl Canvas {
 
     /// Horizontal gradient with explicit stops, clipped to a rounded rect.
     pub fn fill_rr_hgrad_stops(&mut self, r: R, radius: f32, stops: &[(f32, Color)]) {
-        let Some(path) = self.rr_path(r, radius) else {
-            return;
-        };
-        let (x0, x1, y0) = (self.p(r.x), self.p(r.right()), self.p(r.y));
-        let stops: Vec<GradientStop> = stops
-            .iter()
-            .map(|(p, c)| GradientStop::new(*p, *c))
-            .collect();
-        let Some(shader) = LinearGradient::new(
-            Point::from_xy(x0, y0),
-            Point::from_xy(x1, y0),
-            stops,
-            SpreadMode::Pad,
-            Transform::identity(),
-        ) else {
-            return;
-        };
-        let paint = Paint {
-            shader,
-            ..Default::default()
-        };
-        self.pixmap.fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
+        self.fill_rr_grad(r, radius, true, stops);
     }
 
     /// A mask the size of the canvas filled with a rounded rect, for clipping.
@@ -316,15 +272,7 @@ impl Canvas {
         let Some(path) = PathBuilder::from_circle(self.p(cx), self.p(cy), self.p(radius)) else {
             return;
         };
-        let mut paint = Paint::default();
-        paint.set_color(color);
-        self.pixmap.fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
+        self.fill_path_color(&path, color);
     }
 
     /// Stroked path already in device pixels.
@@ -427,13 +375,9 @@ impl Canvas {
                 if a8 == 0 {
                     continue;
                 }
-                let inv = 255 - a8;
                 let idx = row + px as usize * 4;
-                let (sr, sg, sb) = (red as u32 * a8, green as u32 * a8, blue as u32 * a8);
-                data[idx] = ((sr + data[idx] as u32 * inv + 127) / 255) as u8;
-                data[idx + 1] = ((sg + data[idx + 1] as u32 * inv + 127) / 255) as u8;
-                data[idx + 2] = ((sb + data[idx + 2] as u32 * inv + 127) / 255) as u8;
-                data[idx + 3] = ((a8 * 255 + data[idx + 3] as u32 * inv + 127) / 255) as u8;
+                let src = [red as u32 * a8, green as u32 * a8, blue as u32 * a8];
+                blend_px(data, idx, src, a8);
             }
         }
     }
@@ -451,11 +395,8 @@ impl Canvas {
         let idx = ((y as u32 * self.pixmap.width() + x as u32) * 4) as usize;
         let data = self.pixmap.data_mut();
         let sa = a as u32;
-        let inv = 255 - sa;
-        data[idx] = ((r as u32 * sa + data[idx] as u32 * inv + 127) / 255) as u8;
-        data[idx + 1] = ((g as u32 * sa + data[idx + 1] as u32 * inv + 127) / 255) as u8;
-        data[idx + 2] = ((b as u32 * sa + data[idx + 2] as u32 * inv + 127) / 255) as u8;
-        data[idx + 3] = ((sa * 255 + data[idx + 3] as u32 * inv + 127) / 255) as u8;
+        let src = [r as u32 * sa, g as u32 * sa, b as u32 * sa];
+        blend_px(data, idx, src, sa);
     }
 
     /// Blits a premultiplied RGBA pixmap at a device-pixel position.
@@ -492,16 +433,25 @@ impl Canvas {
                     continue;
                 }
                 let di = ((ty * dw + tx) * 4) as usize;
-                let inv = 255 - sa;
-                ddata[di] = ((sdata[si] as u32 * k + ddata[di] as u32 * inv + 127) / 255) as u8;
-                ddata[di + 1] =
-                    ((sdata[si + 1] as u32 * k + ddata[di + 1] as u32 * inv + 127) / 255) as u8;
-                ddata[di + 2] =
-                    ((sdata[si + 2] as u32 * k + ddata[di + 2] as u32 * inv + 127) / 255) as u8;
-                ddata[di + 3] = ((sa * 255 + ddata[di + 3] as u32 * inv + 127) / 255) as u8;
+                let src = [
+                    sdata[si] as u32 * k,
+                    sdata[si + 1] as u32 * k,
+                    sdata[si + 2] as u32 * k,
+                ];
+                blend_px(ddata, di, src, sa);
             }
         }
     }
+}
+
+/// Source-over one premultiplied pixel (`src` already scaled by `sa`).
+#[inline]
+fn blend_px(dst: &mut [u8], idx: usize, src: [u32; 3], sa: u32) {
+    let inv = 255 - sa;
+    dst[idx] = ((src[0] + dst[idx] as u32 * inv + 127) / 255) as u8;
+    dst[idx + 1] = ((src[1] + dst[idx + 1] as u32 * inv + 127) / 255) as u8;
+    dst[idx + 2] = ((src[2] + dst[idx + 2] as u32 * inv + 127) / 255) as u8;
+    dst[idx + 3] = ((sa * 255 + dst[idx + 3] as u32 * inv + 127) / 255) as u8;
 }
 
 /// Abramowitz & Stegun 7.1.26, |error| < 1.5e-7.

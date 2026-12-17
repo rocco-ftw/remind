@@ -15,6 +15,43 @@ enum Tok {
     Num(f32),
 }
 
+/// Scans one SVG number starting at `*i` (sign, digits/dot, exponent),
+/// advancing `*i` past it and returning the start index.
+fn scan_number(ch: &[char], i: &mut usize) -> usize {
+    let start = *i;
+    if *i < ch.len() && (ch[*i] == '-' || ch[*i] == '+') {
+        *i += 1;
+    }
+    let mut seen_dot = false;
+    while *i < ch.len() {
+        let c = ch[*i];
+        if c.is_ascii_digit() {
+            *i += 1;
+        } else if c == '.' && !seen_dot {
+            seen_dot = true;
+            *i += 1;
+        } else {
+            break;
+        }
+    }
+    if *i < ch.len() && (ch[*i] == 'e' || ch[*i] == 'E') {
+        let save = *i;
+        *i += 1;
+        if *i < ch.len() && (ch[*i] == '-' || ch[*i] == '+') {
+            *i += 1;
+        }
+        let mut any = false;
+        while *i < ch.len() && ch[*i].is_ascii_digit() {
+            any = true;
+            *i += 1;
+        }
+        if !any {
+            *i = save;
+        }
+    }
+    start
+}
+
 /// SVG lets the two arc flags be written without separators, so `100-18` means
 /// `large=1 sweep=0 x=0 y=-18`. Insert a space after each flag so the plain
 /// number tokenizer sees one value per token.
@@ -46,37 +83,7 @@ fn normalize_arc_flags(d: &str) -> String {
             arg += 1;
             continue;
         }
-        let start = i;
-        if c == '-' || c == '+' {
-            i += 1;
-        }
-        let mut seen_dot = false;
-        while i < ch.len() {
-            let c2 = ch[i];
-            if c2.is_ascii_digit() {
-                i += 1;
-            } else if c2 == '.' && !seen_dot {
-                seen_dot = true;
-                i += 1;
-            } else {
-                break;
-            }
-        }
-        if i < ch.len() && (ch[i] == 'e' || ch[i] == 'E') {
-            let save = i;
-            i += 1;
-            if i < ch.len() && (ch[i] == '-' || ch[i] == '+') {
-                i += 1;
-            }
-            let mut any = false;
-            while i < ch.len() && ch[i].is_ascii_digit() {
-                any = true;
-                i += 1;
-            }
-            if !any {
-                i = save;
-            }
-        }
+        let start = scan_number(&ch, &mut i);
         out.extend(&ch[start..i]);
         arg += 1;
         if upper == 'A' && arg >= 7 {
@@ -102,37 +109,7 @@ fn tokenize(d: &str) -> Vec<Tok> {
             continue;
         }
         if c == '-' || c == '+' || c == '.' || c.is_ascii_digit() {
-            let start = i;
-            if c == '-' || c == '+' {
-                i += 1;
-            }
-            let mut seen_dot = false;
-            while i < bytes.len() {
-                let ch = bytes[i];
-                if ch.is_ascii_digit() {
-                    i += 1;
-                } else if ch == '.' && !seen_dot {
-                    seen_dot = true;
-                    i += 1;
-                } else {
-                    break;
-                }
-            }
-            if i < bytes.len() && (bytes[i] == 'e' || bytes[i] == 'E') {
-                let save = i;
-                i += 1;
-                if i < bytes.len() && (bytes[i] == '-' || bytes[i] == '+') {
-                    i += 1;
-                }
-                let mut digits = false;
-                while i < bytes.len() && bytes[i].is_ascii_digit() {
-                    digits = true;
-                    i += 1;
-                }
-                if !digits {
-                    i = save;
-                }
-            }
+            let start = scan_number(&bytes, &mut i);
             let s: String = bytes[start..i].iter().collect();
             if let Ok(v) = s.parse::<f32>() {
                 out.push(Tok::Num(v));

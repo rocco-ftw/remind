@@ -12,7 +12,7 @@ use tiny_skia::Pixmap;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
-use crate::util::SetWindowLongPtrW;
+use crate::util::{Point, SetWindowLongPtrW};
 
 pub const TOAST_W: f32 = 380.0;
 pub const TOAST_H: f32 = 172.0;
@@ -26,13 +26,6 @@ const SPI_GETWORKAREA: u32 = 0x0030;
 const ULW_ALPHA: u32 = 0x0000_0002;
 const AC_SRC_OVER: u8 = 0x00;
 const AC_SRC_ALPHA: u8 = 0x01;
-
-#[repr(C)]
-#[derive(Default)]
-struct Point {
-    x: i32,
-    y: i32,
-}
 
 #[repr(C)]
 #[derive(Default)]
@@ -192,10 +185,8 @@ impl Layer {
         Some(layer)
     }
 
-    fn resize(&mut self, w: u32, h: u32) -> bool {
-        if self.w == w && self.h == h && !self.bits.is_null() {
-            return true;
-        }
+    /// Releases the DIB section and memory DC, if any.
+    unsafe fn teardown(&mut self) {
         unsafe {
             if !self.dib.is_null() {
                 if !self.old_bitmap.is_null() {
@@ -210,6 +201,15 @@ impl Layer {
                 DeleteDC(self.mem_dc);
                 self.mem_dc = ptr::null_mut();
             }
+        }
+    }
+
+    fn resize(&mut self, w: u32, h: u32) -> bool {
+        if self.w == w && self.h == h && !self.bits.is_null() {
+            return true;
+        }
+        unsafe {
+            self.teardown();
 
             let screen = GetDC(ptr::null_mut());
             if screen.is_null() {
@@ -316,15 +316,7 @@ impl Layer {
 impl Drop for Layer {
     fn drop(&mut self) {
         unsafe {
-            if !self.dib.is_null() {
-                if !self.old_bitmap.is_null() {
-                    SelectObject(self.mem_dc, self.old_bitmap);
-                }
-                DeleteObject(self.dib);
-            }
-            if !self.mem_dc.is_null() {
-                DeleteDC(self.mem_dc);
-            }
+            self.teardown();
         }
     }
 }

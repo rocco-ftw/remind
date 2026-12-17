@@ -140,20 +140,21 @@ impl Theme {
         }
     }
 
-    /// `linear-gradient(180deg, #2f7cf6 0%, #1d55d8 100%)`
-    pub fn primary_top(&self) -> Color {
+    fn duo<T>(&self, dark: T, light: T) -> T {
         if self.dark {
-            rgb(0x2f7cf6)
+            dark
         } else {
-            rgb(0x2563eb)
+            light
         }
     }
+
+    /// `linear-gradient(180deg, #2f7cf6 0%, #1d55d8 100%)`; the top stop is
+    /// exactly the `brand` token in both modes.
+    pub fn primary_top(&self) -> Color {
+        self.brand
+    }
     pub fn primary_bottom(&self) -> Color {
-        if self.dark {
-            rgb(0x1d55d8)
-        } else {
-            rgb(0x1d4ed8)
-        }
+        self.duo(rgb(0x1d55d8), rgb(0x1d4ed8))
     }
     pub fn primary_border(&self) -> Color {
         rgba(130, 180, 255, 0.45)
@@ -162,67 +163,51 @@ impl Theme {
     /// The stylesheet's translucent white overlays. In light mode the same
     /// alphas become black so hover, pressed and filled states stay visible.
     pub fn wash(&self, a: f32) -> Color {
-        if self.dark {
-            rgba(255, 255, 255, a)
-        } else {
-            rgba(0, 0, 0, a)
-        }
+        self.duo(rgba(255, 255, 255, a), rgba(0, 0, 0, a))
     }
 
     /// Opaque floating surface (date picker, dropdown menu).
     pub fn popover(&self) -> Color {
-        if self.dark {
-            rgb(0x101012)
-        } else {
-            self.panel_top
-        }
+        self.duo(rgb(0x101012), self.panel_top)
     }
 
     /// `.card.selected` gradient. The reference hardcodes dark stops; in light
     /// mode use a raised panel so the selected row is still legible.
     pub fn card_select(&self) -> (Color, Color) {
-        if self.dark {
-            (rgb(0x16161a), rgb(0x0a0a0c))
-        } else {
-            (rgb(0xf1f1f3), rgb(0xe8e8eb))
-        }
+        self.duo(
+            (rgb(0x16161a), rgb(0x0a0a0c)),
+            (rgb(0xf1f1f3), rgb(0xe8e8eb)),
+        )
     }
 
     /// Dialog panel gradient. The reference hardcodes `#131316 -> #08080a`
     /// even in light mode, which makes dark ink unreadable; follow the panel
     /// tokens there instead.
     pub fn dialog_grad(&self) -> (Color, Color) {
-        if self.dark {
-            (rgb(0x131316), rgb(0x08080a))
-        } else {
-            (self.panel_top, self.panel_bottom)
-        }
+        self.duo(
+            (rgb(0x131316), rgb(0x08080a)),
+            (self.panel_top, self.panel_bottom),
+        )
     }
 
     /// Popup notification card gradient.
     pub fn toast_grad(&self) -> (Color, Color) {
-        if self.dark {
-            (rgba(24, 24, 27, 0.97), rgba(10, 10, 12, 0.98))
-        } else {
-            (rgba(255, 255, 255, 0.985), rgba(246, 246, 248, 0.99))
-        }
+        self.duo(
+            (rgba(24, 24, 27, 0.97), rgba(10, 10, 12, 0.98)),
+            (rgba(255, 255, 255, 0.985), rgba(246, 246, 248, 0.99)),
+        )
     }
 
     /// In-window toast banner gradient.
     pub fn toast_banner(&self) -> (Color, Color) {
-        if self.dark {
-            (rgba(28, 28, 31, 0.96), rgba(12, 12, 14, 0.97))
-        } else {
-            (rgba(255, 255, 255, 0.98), rgba(244, 244, 246, 0.99))
-        }
+        self.duo(
+            (rgba(28, 28, 31, 0.96), rgba(12, 12, 14, 0.97)),
+            (rgba(255, 255, 255, 0.98), rgba(244, 244, 246, 0.99)),
+        )
     }
 
     /// `inset 0 1px 0` highlight on panels and popups.
     pub fn inset_highlight(&self) -> Color {
-        if self.dark {
-            rgba(255, 255, 255, 0.05)
-        } else {
-            rgba(255, 255, 255, 0.9)
-        }
+        self.duo(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.9))
     }
 }

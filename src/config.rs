@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{Duration, NaiveTime};
-use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
 use crate::timeparse::{parse_duration, parse_time_of_day};
@@ -41,7 +40,7 @@ impl Config {
         match arg {
             Some(p) => Ok(p),
             None => {
-                let d = ProjectDirs::from("", "", "remind")
+                let d = crate::util::project_dirs()
                     .ok_or_else(|| anyhow!("cannot determine a config directory"))?;
                 Ok(d.config_dir().join("config.toml"))
             }

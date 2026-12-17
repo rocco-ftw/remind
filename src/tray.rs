@@ -13,7 +13,7 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
-use crate::util::SetWindowLongPtrW;
+use crate::util::{Point, SetWindowLongPtrW};
 
 const WM_CLOSE: u32 = 0x0010;
 const WM_NULL: u32 = 0x0000;
@@ -47,13 +47,6 @@ static QUIT_REQ: AtomicBool = AtomicBool::new(false);
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
 #[repr(C)]
-#[derive(Default)]
-struct Point {
-    x: i32,
-    y: i32,
-}
-
-#[repr(C)]
 struct NotifyIconDataW {
     cb_size: u32,
     hwnd: isize,
@@ -70,6 +63,28 @@ struct NotifyIconDataW {
     info_flags: u32,
     guid: [u8; 16],
     balloon_icon: isize,
+}
+
+impl Default for NotifyIconDataW {
+    fn default() -> Self {
+        NotifyIconDataW {
+            cb_size: 0,
+            hwnd: 0,
+            uid: 0,
+            flags: 0,
+            callback_message: 0,
+            icon: 0,
+            tip: [0; 128],
+            state: 0,
+            state_mask: 0,
+            info: [0; 256],
+            version: 0,
+            info_title: [0; 64],
+            info_flags: 0,
+            guid: [0; 16],
+            balloon_icon: 0,
+        }
+    }
 }
 
 #[link(name = "shell32")]
@@ -103,6 +118,18 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
+fn notify_data(hwnd: isize, flags: u32, callback_message: u32, icon: isize) -> NotifyIconDataW {
+    NotifyIconDataW {
+        cb_size: std::mem::size_of::<NotifyIconDataW>() as u32,
+        hwnd,
+        uid: 1,
+        flags,
+        callback_message,
+        icon,
+        ..Default::default()
+    }
+}
+
 /// Adds the tray icon. Returns `false` when the shell refuses it, in which
 /// case closing the window must quit (same fallback as the Tauri build).
 pub fn install(hwnd: isize) -> bool {
@@ -123,23 +150,7 @@ pub fn install(hwnd: isize) -> bool {
             icon = LoadIconW(0, IDI_APPLICATION as *const u16);
         }
 
-        let mut data = NotifyIconDataW {
-            cb_size: std::mem::size_of::<NotifyIconDataW>() as u32,
-            hwnd,
-            uid: 1,
-            flags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
-            callback_message: TRAY_MSG,
-            icon,
-            tip: [0; 128],
-            state: 0,
-            state_mask: 0,
-            info: [0; 256],
-            version: 0,
-            info_title: [0; 64],
-            info_flags: 0,
-            guid: [0; 16],
-            balloon_icon: 0,
-        };
+        let mut data = notify_data(hwnd, NIF_MESSAGE | NIF_ICON | NIF_TIP, TRAY_MSG, icon);
         let tip = wide("Remind");
         data.tip[..tip.len()].copy_from_slice(&tip);
         let ok = Shell_NotifyIconW(NIM_ADD, &mut data) != 0;
@@ -155,23 +166,7 @@ pub fn remove() {
         return;
     }
     unsafe {
-        let mut data = NotifyIconDataW {
-            cb_size: std::mem::size_of::<NotifyIconDataW>() as u32,
-            hwnd,
-            uid: 1,
-            flags: 0,
-            callback_message: 0,
-            icon: 0,
-            tip: [0; 128],
-            state: 0,
-            state_mask: 0,
-            info: [0; 256],
-            version: 0,
-            info_title: [0; 64],
-            info_flags: 0,
-            guid: [0; 16],
-            balloon_icon: 0,
-        };
+        let mut data = notify_data(hwnd, 0, 0, 0);
         Shell_NotifyIconW(NIM_DELETE, &mut data);
     }
 }

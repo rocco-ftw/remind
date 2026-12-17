@@ -5,14 +5,13 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Context, Result};
 use chrono::Local;
-use directories::ProjectDirs;
 use fs2::FileExt;
 
 use crate::model::Db;
 
 pub fn default_data_path() -> Result<PathBuf> {
-    let d = ProjectDirs::from("", "", "remind")
-        .ok_or_else(|| anyhow!("cannot determine a data directory"))?;
+    let d =
+        crate::util::project_dirs().ok_or_else(|| anyhow!("cannot determine a data directory"))?;
     Ok(d.data_dir().join("reminders.json"))
 }
 
@@ -32,7 +31,7 @@ impl Store {
 
     /// Set when a corrupt data file was moved aside. Taken once.
     pub fn take_notice(&self) -> Option<String> {
-        self.notice.lock().unwrap_or_else(|p| p.into_inner()).take()
+        crate::util::lock_or_recover(&self.notice).take()
     }
 
     fn open_lock(&self) -> Result<File> {
@@ -78,7 +77,7 @@ impl Store {
                     backup.display()
                 );
                 log::error!("{msg}");
-                *self.notice.lock().unwrap_or_else(|p| p.into_inner()) = Some(msg);
+                *crate::util::lock_or_recover(&self.notice) = Some(msg);
                 Ok(Db::default())
             }
         }
@@ -97,17 +96,22 @@ impl Store {
             .with_context(|| format!("cannot replace {}", self.path.display()))
     }
 
+    /// Takes the lock file and loads the database under it. The lock guard
+    /// must stay alive for the whole read/modify.
+    fn locked_db(&self) -> Result<(File, Db)> {
+        let lock = self.open_lock()?;
+        Ok((lock, self.load()?))
+    }
+
     pub fn modify<T>(&self, f: impl FnOnce(&mut Db) -> Result<T>) -> Result<T> {
-        let _lock = self.open_lock()?;
-        let mut db = self.load()?;
+        let (_lock, mut db) = self.locked_db()?;
         let out = f(&mut db)?;
         self.save(&db)?;
         Ok(out)
     }
 
     pub fn read<T>(&self, f: impl FnOnce(&Db) -> Result<T>) -> Result<T> {
-        let _lock = self.open_lock()?;
-        let db = self.load()?;
+        let (_lock, db) = self.locked_db()?;
         f(&db)
     }
 }

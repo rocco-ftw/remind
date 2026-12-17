@@ -1,5 +1,5 @@
+use std::cell::RefCell;
 use std::f32::consts::TAU;
-use std::thread;
 
 use rodio::buffer::SamplesBuffer;
 use rodio::{OutputStream, Sink};
@@ -97,20 +97,40 @@ fn render(notes: &[Note]) -> Vec<f32> {
     out
 }
 
-/// Plays a built-in sound on its own thread. Unknown names and "silent" do nothing.
+// Persistent output stream and sink, created on first use and then reused
+// for every sound instead of opening a device (and a thread to block in
+// `sleep_until_end`) per call. Thread-local because rodio's `OutputStream`
+// is not `Send`; every caller here runs on the UI thread.
+thread_local! {
+    static PLAYBACK: RefCell<Option<(OutputStream, Sink)>> = const { RefCell::new(None) };
+}
+
+/// Plays a built-in sound, superseding any sound already playing. Unknown
+/// names and "silent" do nothing.
 pub fn play(name: &str) {
     let Some(ns) = notes(name) else { return };
-    thread::spawn(move || {
-        let samples = render(&ns);
-        let Ok((_stream, handle)) = OutputStream::try_default() else {
+    let samples = render(&ns);
+    PLAYBACK.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some((_, sink)) = slot.as_ref() {
+            // Stop and clear the previous sound before playing the new one.
+            // `clear` also pauses the sink, so resume after appending.
+            sink.stop();
+            sink.clear();
+            sink.append(SamplesBuffer::new(1, SR, samples));
+            sink.play();
+            return;
+        }
+        let Ok((stream, handle)) = OutputStream::try_default() else {
             log::error!("no audio output device");
             return;
         };
         let Ok(sink) = Sink::try_new(&handle) else {
             log::error!("cannot open audio sink");
+            // `stream` drops here, so the next `play` recreates it.
             return;
         };
         sink.append(SamplesBuffer::new(1, SR, samples));
-        sink.sleep_until_end();
+        *slot = Some((stream, sink));
     });
 }

@@ -284,11 +284,12 @@ pub fn build(d: &str, scale: f32) -> Option<Path> {
                     let (Some(x), Some(y)) = (num(&mut i), num(&mut i)) else {
                         return None;
                     };
-                    let (x, y) = if rel && !first {
-                        (cx + x, cy + y)
-                    } else {
-                        (x, y)
-                    };
+                    // A relative `m` is relative to the current point for
+                    // every pair, including the first: at path start that
+                    // point is (0, 0), and after `Z` it is the subpath start.
+                    // Subsequent implicit pairs (lineto) keep the same
+                    // relative handling they already had.
+                    let (x, y) = if rel { (cx + x, cy + y) } else { (x, y) };
                     if first {
                         pb.move_to(x, y);
                         sx = x;

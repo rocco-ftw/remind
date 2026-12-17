@@ -108,17 +108,23 @@ impl Canvas {
 
     /// `background: rgba(0,0,0,a)` over everything. tiny-skia stores
     /// premultiplied pixels, and scaling a premultiplied color by `1-a` is
-    /// exactly the source-over result, so the alpha channel is left alone.
+    /// exactly the source-over result for RGB. The alpha channel follows the
+    /// same source-over rule: `dstA' = round(dstA * (1-a) + a * 255)`, clamped
+    /// to 255 (unchanged for opaque pixels, where `dstA` is already 255).
     pub fn dim(&mut self, a: f32) {
         let k = (1.0 - a).clamp(0.0, 1.0);
+        let src_a = 1.0 - k;
         let mut lut = [0u8; 256];
+        let mut lut_a = [0u8; 256];
         for (i, v) in lut.iter_mut().enumerate() {
             *v = (i as f32 * k).round() as u8;
+            lut_a[i] = ((i as f32 * k + src_a * 255.0).round().min(255.0)) as u8;
         }
         for px in self.pixmap.data_mut().as_chunks_mut::<4>().0 {
             px[0] = lut[px[0] as usize];
             px[1] = lut[px[1] as usize];
             px[2] = lut[px[2] as usize];
+            px[3] = lut_a[px[3] as usize];
         }
     }
 
@@ -334,7 +340,10 @@ impl Canvas {
             return;
         }
         let sigma = (blur * 0.5).max(0.01);
-        let k = 1.0 / (sigma * std::f32::consts::SQRT_2);
+        // `sigma` is in logical pixels, but the erf arguments below are in
+        // device pixels, so the kernel divisor must use the device-space
+        // sigma (as `reach` already does).
+        let k = 1.0 / (sigma * self.scale * std::f32::consts::SQRT_2);
         let reach = (3.2 * sigma * self.scale).ceil() as i32;
         let x0 = (self.p(s.x)).floor() as i32 - reach;
         let x1 = (self.p(s.right())).ceil() as i32 + reach;

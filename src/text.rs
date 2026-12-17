@@ -106,8 +106,10 @@ struct TextKey {
     line_height: u32,
     max_width: Option<u32>,
     wrap: bool,
+    ellipsis: bool,
     scale: u32,
     color: [u8; 3],
+    alpha: u8,
 }
 
 struct Cached {
@@ -178,8 +180,12 @@ impl TextSystem {
             line_height: s.line_height.to_bits(),
             max_width: s.max_width.map(f32::to_bits),
             wrap: s.wrap,
+            ellipsis: s.ellipsis,
             scale: scale.to_bits(),
             color: [c.red(), c.green(), c.blue()],
+            // `buffer()` currently forces alpha to 255 when shaping, but key
+            // it anyway so a future alpha-aware path cannot hit a stale entry.
+            alpha: c.alpha(),
         }
     }
 
@@ -208,18 +214,39 @@ impl TextSystem {
         if s.ellipsis {
             if let Some(max) = s.max_width {
                 if m.width > max + 0.5 {
+                    // Width grows with `keep` (the ellipsis is fixed), so
+                    // binary-search for the largest fitting `keep` in
+                    // `0..chars.len()` instead of re-shaping while walking
+                    // down one char at a time. Mirrors `clamp_lines` in ui.rs.
                     let chars: Vec<char> = text.chars().collect();
-                    let mut keep = chars.len();
-                    while keep > 0 {
-                        keep -= 1;
-                        let mut t: String = chars[..keep].iter().collect();
+                    let mut lo = 0usize;
+                    let mut hi = chars.len().saturating_sub(1);
+                    let mut best: Option<(Buffer, TextMetrics)> = None;
+                    while lo < hi {
+                        let mid = (lo + hi).div_ceil(2);
+                        let mut t: String = chars[..mid].iter().collect();
                         t.push('…');
                         let cand = self.buffer(&t, s, scale);
                         let cm = Self::runs_metrics(&cand, scale);
-                        b = cand;
-                        m = cm;
                         if cm.width <= max + 0.5 {
-                            break;
+                            best = Some((cand, cm));
+                            lo = mid;
+                        } else {
+                            hi = mid - 1;
+                        }
+                    }
+                    match best {
+                        Some((cand, cm)) => {
+                            b = cand;
+                            m = cm;
+                        }
+                        None => {
+                            // No non-empty prefix fits (or `keep == 0` was
+                            // never probed): like the old loop, end on the
+                            // bare-ellipsis candidate even if it overflows.
+                            let cand = self.buffer("…", s, scale);
+                            m = Self::runs_metrics(&cand, scale);
+                            b = cand;
                         }
                     }
                 }

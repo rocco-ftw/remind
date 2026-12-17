@@ -267,22 +267,50 @@ impl App {
     }
 
     /// Moves queued firings onto the UI thread and opens their popups.
+    /// Reminders that could not be placed (all slots busy) go back to the
+    /// front of the queue, ahead of anything that arrived while draining, so
+    /// they retry next cycle instead of being lost: the daemon tick has
+    /// already marked them fired.
     fn drain_toasts(&mut self, event_loop: &ActiveEventLoop) {
         let pending: Vec<Reminder> = {
             let mut q = crate::util::lock_or_recover(&self.toast_queue);
             std::mem::take(&mut *q)
         };
+        let mut unplaced: Vec<Reminder> = Vec::new();
         for r in pending {
-            self.open_toast(event_loop, r);
+            if !self.open_toast(event_loop, r.clone()) {
+                unplaced.push(r);
+            }
+        }
+        if !unplaced.is_empty() {
+            let mut q = crate::util::lock_or_recover(&self.toast_queue);
+            let mut restored = unplaced;
+            restored.append(&mut *q);
+            *q = restored;
         }
     }
 
-    fn open_toast(&mut self, event_loop: &ActiveEventLoop, reminder: Reminder) {
+    /// System-notification fallback for popups that cannot be created.
+    /// Sound already played in `SoundNotifier` before the reminder queued,
+    /// so it is not played again here.
+    fn fire_system_fallback(&self, reminder: &Reminder) {
+        let fallback = SystemNotifier {
+            timeout_secs: self.cfg.notification_timeout_secs,
+        };
+        if let Err(e) = fallback.fire(reminder) {
+            log::error!("system notification fallback failed: {e:#}");
+        }
+    }
+
+    /// Returns true when the reminder was placed in a popup (or handed to
+    /// the system-notification fallback); false only when every slot is
+    /// busy and the caller must requeue it.
+    fn open_toast(&mut self, event_loop: &ActiveEventLoop, reminder: Reminder) -> bool {
         let Some(slot) =
             (0..toast::TOAST_SLOTS).find(|i| !self.toasts.iter().any(|t| t.slot == *i))
         else {
             log::warn!("all toast slots are busy");
-            return;
+            return false;
         };
         let scale = event_loop
             .primary_monitor()
@@ -290,10 +318,12 @@ impl App {
             .unwrap_or(1.0) as f32;
         let w = (toast::TOAST_W * scale).round().max(1.0) as u32;
         let h = (toast::TOAST_H * scale).round().max(1.0) as u32;
-        let (_, _, right, bottom) = toast::work_area();
+        let (_, top, right, bottom) = toast::work_area();
         let gap = (8.0 * scale).round() as i32;
         let x = right - w as i32 - (8.0 * scale).round() as i32;
-        let y = bottom - h as i32 - (12.0 * scale).round() as i32 - slot as i32 * (h as i32 + gap);
+        let y =
+            (bottom - h as i32 - (12.0 * scale).round() as i32 - slot as i32 * (h as i32 + gap))
+                .max(top);
 
         let attrs = Window::default_attributes()
             .with_title("Remind")
@@ -313,12 +343,14 @@ impl App {
             Ok(w) => Rc::new(w),
             Err(e) => {
                 log::error!("cannot create toast window: {e}");
-                return;
+                self.fire_system_fallback(&reminder);
+                return true;
             }
         };
         let Some(mut layer) = toast::Layer::attach(&window) else {
             log::error!("cannot attach layered surface to toast window");
-            return;
+            self.fire_system_fallback(&reminder);
+            return true;
         };
 
         let scale = window.scale_factor() as f32;
@@ -352,6 +384,7 @@ impl App {
             layer,
             slot,
         });
+        true
     }
 
     fn render_toast(&mut self, id: WindowId) {
@@ -461,23 +494,55 @@ impl App {
     /// `toast_snooze` from the webview build: repeating reminders fork a new
     /// one-shot copy, plain reminders are moved in place.
     fn snooze_toast(&mut self, i: usize) {
-        let r = self.toasts[i].reminder.clone();
-        let until = Local::now() + ChronoDuration::seconds(r.snooze_secs);
-        self.mutate(move |db, now| {
-            if r.repeat_secs.is_some() || !r.repeat_days.is_empty() {
-                let mut snoozed = r.clone();
-                snoozed.id = db.alloc_id()?;
-                snoozed.apply_snooze(until);
-                snoozed.repeat_secs = None;
-                snoozed.repeat_days.clear();
-                snoozed.created = Some(now);
-                db.reminders.push(snoozed);
-            } else if let Some(x) = db.reminders.iter_mut().find(|x| x.id == r.id) {
-                x.apply_snooze(until);
+        let id = self.toasts[i].reminder.id;
+        let now = Local::now();
+        let result = match &self.store {
+            Some(store) => store.modify(move |db| {
+                let idx = db
+                    .reminders
+                    .iter()
+                    .position(|x| x.id == id)
+                    .ok_or_else(|| anyhow!("reminder {id} no longer exists"))?;
+                let repeating = {
+                    let current = &db.reminders[idx];
+                    current.repeat_secs.is_some() || !current.repeat_days.is_empty()
+                };
+                if repeating {
+                    // Fork from the current row, not the toast snapshot.
+                    let mut snoozed = db.reminders[idx].clone();
+                    let until = now + ChronoDuration::seconds(snoozed.snooze_secs);
+                    snoozed.id = db.alloc_id()?;
+                    snoozed.apply_snooze(until);
+                    snoozed.repeat_secs = None;
+                    snoozed.repeat_days.clear();
+                    snoozed.created = Some(now);
+                    db.reminders.push(snoozed);
+                } else {
+                    // One-shots are already `fired=true` here: tick marks
+                    // them fired before notifying, so that state is the
+                    // normal toast path, not "completed elsewhere".
+                    let x = &mut db.reminders[idx];
+                    let until = now + ChronoDuration::seconds(x.snooze_secs);
+                    x.apply_snooze(until);
+                }
+                Ok(())
+            }),
+            None => {
+                self.ui.notify("no reminder store available");
+                self.redraw();
+                return;
             }
-            Ok(())
-        });
-        self.begin_toast_close(i);
+        };
+        match result {
+            Ok(()) => {
+                self.reload();
+                self.begin_toast_close(i);
+            }
+            Err(e) => {
+                self.ui.notify(format!("{e:#}"));
+                self.redraw();
+            }
+        }
     }
 
     fn render(&mut self) {
@@ -746,7 +811,6 @@ impl App {
                 }
                 self.notifier =
                     make_notifier(self.toast_queue.clone(), self.cfg.notification_timeout_secs);
-                self.last_tick = Instant::now();
             }
             Err(e) => self.ui.settings_form.error = Some(format!("{e:#}")),
         }
@@ -1358,9 +1422,16 @@ impl ApplicationHandler for App {
 
         if self.last_poll.elapsed() >= POLL {
             self.last_poll = start;
-            self.reload();
-            // Countdowns and the dialog summary tick once a second.
-            dirty = true;
+            let changed = self.reload();
+            // Countdowns tick once a second, but only paint when visible;
+            // a hidden window repaints on its next show anyway.
+            let visible = self
+                .window
+                .as_ref()
+                .is_some_and(|w| w.is_visible().unwrap_or(false));
+            if changed || visible {
+                dirty = true;
+            }
         }
 
         if self
@@ -1405,19 +1476,40 @@ impl ApplicationHandler for App {
 
         let poll = Duration::from_secs(self.cfg.poll_secs.max(1));
         if self.last_tick.elapsed() >= poll {
-            self.last_tick = start;
             let now = Local::now();
             if let Some(store) = &self.store {
                 match crate::daemon::tick(store, &*self.notifier, now) {
-                    Ok(n) if n > 0 => {
-                        self.reload();
-                        dirty = true;
+                    Ok(n) => {
+                        self.last_tick = start;
+                        if n > 0 {
+                            self.reload();
+                            dirty = true;
+                        }
                     }
-                    Ok(_) => {}
+                    // Leave last_tick alone so the next cycle retries
+                    // instead of losing this tick's reminders.
                     Err(e) => log::warn!("tick failed: {e:#}"),
+                }
+            } else {
+                self.last_tick = start;
+            }
+        }
+
+        // Auto-dismiss popups past the configured timeout, then drop
+        // finished closing popups before draining so freed slots can be
+        // reused in this same cycle.
+        if self.cfg.notification_timeout_secs > 0 {
+            let timeout = Duration::from_secs(self.cfg.notification_timeout_secs as u64);
+            for i in 0..self.toasts.len() {
+                let expired =
+                    self.toasts[i].closing.is_none() && self.toasts[i].created.elapsed() >= timeout;
+                if expired {
+                    self.begin_toast_close(i);
                 }
             }
         }
+        self.toasts
+            .retain(|t| t.closing.is_none_or(|c| c.elapsed() < TOAST_OUT));
 
         // The notifier only queues: windows are created here, on the loop.
         self.drain_toasts(event_loop);
@@ -1437,8 +1529,6 @@ impl ApplicationHandler for App {
                 }
             }
         }
-        self.toasts
-            .retain(|t| t.closing.is_none_or(|c| c.elapsed() < TOAST_OUT));
 
         // Smooth scrolling: ease the displayed offsets toward the wheel
         // targets. `wheel()` resets the clock, so the first step after a

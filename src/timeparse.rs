@@ -56,8 +56,10 @@ pub fn parse_duration(input: &str) -> Result<Duration> {
 }
 
 pub fn parse_time_of_day(s: &str) -> Result<NaiveTime> {
-    NaiveTime::parse_from_str(s.trim(), "%H:%M")
-        .map_err(|_| anyhow!("bad time '{s}' (use HH:MM, 24-hour)"))
+    let t = s.trim();
+    NaiveTime::parse_from_str(t, "%H:%M:%S")
+        .or_else(|_| NaiveTime::parse_from_str(t, "%H:%M"))
+        .map_err(|_| anyhow!("bad time '{s}' (use HH:MM or HH:MM:SS, 24-hour)"))
 }
 
 fn parse_weekday(s: &str) -> Option<Weekday> {
@@ -74,27 +76,48 @@ fn parse_weekday(s: &str) -> Option<Weekday> {
 }
 
 /// Generic over the timezone so tests can inject a fixed `now`.
-/// Accepts: 30m, "in 2h", 14:30, today/tomorrow [HH:MM], friday [HH:MM],
-/// "next monday [HH:MM]", YYYY-MM-DD, "YYYY-MM-DD HH:MM".
+/// Accepts: 30m, "in 2h", 14:30[:SS], today/tomorrow [HH:MM[:SS]],
+/// friday [HH:MM[:SS]], "next monday [HH:MM[:SS]]", YYYY-MM-DD,
+/// "YYYY-MM-DD HH:MM[:SS]" and ISO "YYYY-MM-DDTHH:MM[:SS]".
 pub fn parse_due_in<Tz: TimeZone>(
     input: &str,
     now: &DateTime<Tz>,
     default_time: NaiveTime,
 ) -> Result<DateTime<Tz>> {
     let tz = now.timezone();
-    let lower = input.trim().to_lowercase();
-    let body = lower.strip_prefix("in ").unwrap_or(lower.as_str()).trim();
+    // Collapse whitespace runs so e.g. "2026-10-05   14:30" parses.
+    let collapsed = input
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let after_in = collapsed.strip_prefix("in ").unwrap_or(collapsed.as_str());
+    let body_storage = after_in.trim().to_string();
+    let body = body_storage.as_str();
     if body.is_empty() {
         bail!("empty time");
     }
     let resolve = |n: NaiveDateTime| -> Result<DateTime<Tz>> {
+        // earliest(): ambiguous (DST overlap) times use the first
+        // occurrence; only a gap (None) is an error.
         tz.from_local_datetime(&n)
-            .single()
-            .ok_or_else(|| anyhow!("local time {n} is ambiguous or does not exist (DST change)"))
+            .earliest()
+            .ok_or_else(|| anyhow!("local time {n} does not exist (DST gap)"))
     };
 
-    if let Ok(n) = NaiveDateTime::parse_from_str(body, "%Y-%m-%d %H:%M") {
-        return resolve(n);
+    // 't' formats cover the lowercased ISO separator; the 'T' formats
+    // are kept for completeness.
+    for fmt in [
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%d t%H:%M:%S",
+        "%Y-%m-%d t%H:%M",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+    ] {
+        if let Ok(n) = NaiveDateTime::parse_from_str(body, fmt) {
+            return resolve(n);
+        }
     }
     if let Ok(d) = NaiveDate::parse_from_str(body, "%Y-%m-%d") {
         return resolve(d.and_time(default_time));

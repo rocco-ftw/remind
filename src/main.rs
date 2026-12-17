@@ -1339,6 +1339,9 @@ impl ApplicationHandler for App {
             event_loop.exit();
             return;
         }
+        if tray::take_readd() {
+            tray::reinstall();
+        }
 
         if self.last_poll.elapsed() >= POLL {
             self.last_poll = start;

@@ -11,7 +11,7 @@
 
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
 use crate::util::{Point, SetWindowLongPtrW};
 
@@ -45,6 +45,10 @@ static SHOW_REQ: AtomicBool = AtomicBool::new(false);
 static HIDE_REQ: AtomicBool = AtomicBool::new(false);
 static QUIT_REQ: AtomicBool = AtomicBool::new(false);
 static ENABLED: AtomicBool = AtomicBool::new(false);
+static READD_REQ: AtomicBool = AtomicBool::new(false);
+/// Registered `"TaskbarCreated"` broadcast, sent to top-level windows when
+/// Explorer (and with it the tray) restarts.
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 #[repr(C)]
 struct NotifyIconDataW {
@@ -112,6 +116,7 @@ extern "system" {
     fn DestroyMenu(menu: isize) -> i32;
     fn GetCursorPos(p: *mut Point) -> i32;
     fn LoadIconW(instance: isize, name: *const u16) -> isize;
+    fn RegisterWindowMessageW(name: *const u16) -> u32;
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -130,18 +135,8 @@ fn notify_data(hwnd: isize, flags: u32, callback_message: u32, icon: isize) -> N
     }
 }
 
-/// Adds the tray icon. Returns `false` when the shell refuses it, in which
-/// case closing the window must quit (same fallback as the Tauri build).
-pub fn install(hwnd: isize) -> bool {
+unsafe fn fetch_icon(hwnd: isize) -> isize {
     unsafe {
-        let prev = SetWindowLongPtrW(
-            hwnd as *mut c_void,
-            GWLP_WNDPROC,
-            wndproc as *const () as isize,
-        );
-        PREV_PROC.store(prev, Ordering::SeqCst);
-        MAIN_HWND.store(hwnd, Ordering::SeqCst);
-
         let mut icon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL2, 0);
         if icon == 0 {
             icon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0);
@@ -149,14 +144,43 @@ pub fn install(hwnd: isize) -> bool {
         if icon == 0 {
             icon = LoadIconW(0, IDI_APPLICATION as *const u16);
         }
+        icon
+    }
+}
 
+/// (Re-)adds the tray icon for the installed window. Also used after an
+/// Explorer restart (`TaskbarCreated`), which drops every tray icon.
+pub fn reinstall() -> bool {
+    let hwnd = MAIN_HWND.load(Ordering::SeqCst);
+    if hwnd == 0 {
+        return false;
+    }
+    let ok = unsafe {
+        let icon = fetch_icon(hwnd);
         let mut data = notify_data(hwnd, NIF_MESSAGE | NIF_ICON | NIF_TIP, TRAY_MSG, icon);
         let tip = wide("Remind");
         data.tip[..tip.len()].copy_from_slice(&tip);
-        let ok = Shell_NotifyIconW(NIM_ADD, &mut data) != 0;
-        ENABLED.store(ok, Ordering::SeqCst);
-        ok
+        Shell_NotifyIconW(NIM_ADD, &mut data) != 0
+    };
+    ENABLED.store(ok, Ordering::SeqCst);
+    ok
+}
+
+/// Adds the tray icon. Returns `false` when the shell refuses it, in which
+/// case closing the window must quit (same fallback as the Tauri build).
+pub fn install(hwnd: isize) -> bool {
+    unsafe {
+        let created = wide("TaskbarCreated");
+        TASKBAR_CREATED.store(RegisterWindowMessageW(created.as_ptr()), Ordering::SeqCst);
+        let prev = SetWindowLongPtrW(
+            hwnd as *mut c_void,
+            GWLP_WNDPROC,
+            wndproc as *const () as isize,
+        );
+        PREV_PROC.store(prev, Ordering::SeqCst);
+        MAIN_HWND.store(hwnd, Ordering::SeqCst);
     }
+    reinstall()
 }
 
 /// Removes the icon before the process exits.
@@ -185,6 +209,10 @@ pub fn take_hide() -> bool {
 
 pub fn take_quit() -> bool {
     QUIT_REQ.swap(false, Ordering::SeqCst)
+}
+
+pub fn take_readd() -> bool {
+    READD_REQ.swap(false, Ordering::SeqCst)
 }
 
 unsafe fn popup_menu(hwnd: isize) {
@@ -230,6 +258,12 @@ unsafe extern "system" fn wndproc(hwnd: isize, msg: u32, w: usize, l: isize) -> 
             WM_RBUTTONUP | WM_CONTEXTMENU => popup_menu(hwnd),
             _ => {}
         }
+        return 0;
+    }
+    let created = TASKBAR_CREATED.load(Ordering::SeqCst);
+    if created != 0 && msg == created {
+        // Explorer restarted and dropped the tray icon; re-add it.
+        READD_REQ.store(true, Ordering::SeqCst);
         return 0;
     }
     let prev = PREV_PROC.load(Ordering::SeqCst);

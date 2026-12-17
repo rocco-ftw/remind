@@ -1206,9 +1206,22 @@ impl ApplicationHandler for App {
                 return;
             }
         };
-        let context = softbuffer::Context::new(window.clone()).expect("softbuffer context");
-        let surface =
-            softbuffer::Surface::new(&context, window.clone()).expect("softbuffer surface");
+        let context = match softbuffer::Context::new(window.clone()) {
+            Ok(c) => c,
+            Err(e) => {
+                log::error!("cannot create rendering context: {e}");
+                event_loop.exit();
+                return;
+            }
+        };
+        let surface = match softbuffer::Surface::new(&context, window.clone()) {
+            Ok(s) => s,
+            Err(e) => {
+                log::error!("cannot create rendering surface: {e}");
+                event_loop.exit();
+                return;
+            }
+        };
 
         if let Some(icon) = window_icon() {
             window.set_window_icon(Some(icon));

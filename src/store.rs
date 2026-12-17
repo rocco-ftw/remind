@@ -3,11 +3,11 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use chrono::Local;
 use fs2::FileExt;
 
-use crate::model::Db;
+use crate::model::{Db, Reminder, DB_VERSION};
 
 pub fn default_data_path() -> Result<PathBuf> {
     let d =
@@ -51,6 +51,20 @@ impl Store {
         Ok(f)
     }
 
+    /// Move the data file aside (millis-unique backup name), record a
+    /// notice, and start from an empty Db.
+    fn move_corrupt_aside(&self, reason: &str) -> Result<Db> {
+        let now = Local::now();
+        let ts = format!("{}-{}", now.format("%Y%m%d%H%M%S"), now.timestamp_millis());
+        let backup = self.path.with_extension(format!("json.corrupt-{ts}"));
+        fs::rename(&self.path, &backup)
+            .with_context(|| format!("{reason} and cannot be moved aside"))?;
+        let msg = format!("{reason}; moved to {} and started empty", backup.display());
+        log::error!("{msg}");
+        *crate::util::lock_or_recover(&self.notice) = Some(msg);
+        Ok(Db::default())
+    }
+
     fn load(&self) -> Result<Db> {
         if !self.path.exists() {
             return Ok(Db::default());
@@ -58,27 +72,78 @@ impl Store {
         let text = fs::read_to_string(&self.path)
             .with_context(|| format!("cannot read {}", self.path.display()))?;
         if text.trim().is_empty() {
-            return Ok(Db::default());
+            return self.move_corrupt_aside("data file was empty");
         }
         match serde_json::from_str::<Db>(&text) {
             Ok(mut db) => {
-                db.migrate();
-                db.dedupe_ids()?;
-                Ok(db)
+                // A future version errors here and propagates: the
+                // file is left untouched for a newer binary.
+                db.migrate()?;
+                match db.dedupe_ids() {
+                    Ok(()) => Ok(db),
+                    // e.g. duplicate ids with the u64 id space
+                    // exhausted: treat like corruption instead of an
+                    // error on every load.
+                    Err(e) => self.move_corrupt_aside(&format!(
+                        "data file could not be repaired (duplicate ids: {e})"
+                    )),
+                }
             }
             Err(e) => {
-                let ts = Local::now().format("%Y%m%d%H%M%S");
-                let backup = self.path.with_extension(format!("json.corrupt-{ts}"));
-                fs::rename(&self.path, &backup).with_context(|| {
-                    format!("data file corrupt ({e}) and cannot be moved aside")
-                })?;
-                let msg = format!(
-                    "data file was corrupt ({e}); moved to {} and started empty",
-                    backup.display()
-                );
-                log::error!("{msg}");
-                *crate::util::lock_or_recover(&self.notice) = Some(msg);
-                Ok(Db::default())
+                // Salvage: decode reminders one by one so a single
+                // bad record does not nuke the whole database.
+                let value = serde_json::from_str::<serde_json::Value>(&text);
+                if let Ok(v) = &value {
+                    if let Some(ver) = v.get("version").and_then(|x| x.as_u64()) {
+                        if ver > DB_VERSION as u64 {
+                            bail!(
+                                "data file version {ver} is newer than supported version {DB_VERSION}; refusing to downgrade"
+                            );
+                        }
+                    }
+                }
+                let salvaged = value.ok().and_then(|v| {
+                    let obj = v.as_object()?;
+                    let arr = obj.get("reminders")?.as_array()?;
+                    let mut reminders = Vec::new();
+                    let mut skipped = 0usize;
+                    for item in arr {
+                        match serde_json::from_value::<Reminder>(item.clone()) {
+                            Ok(r) => reminders.push(r),
+                            Err(_) => skipped += 1,
+                        }
+                    }
+                    Some((
+                        Db {
+                            version: obj.get("version").and_then(|x| x.as_u64()).unwrap_or(0)
+                                as u32,
+                            next_id: obj.get("next_id").and_then(|x| x.as_u64()).unwrap_or(0),
+                            reminders,
+                        },
+                        skipped,
+                    ))
+                });
+                match salvaged {
+                    Some((mut db, skipped)) => {
+                        db.migrate()?;
+                        match db.dedupe_ids() {
+                            Ok(()) => {
+                                if skipped > 0 {
+                                    let msg = format!(
+                                        "skipped {skipped} invalid reminder(s) in data file; kept the rest"
+                                    );
+                                    log::warn!("{msg}");
+                                    *crate::util::lock_or_recover(&self.notice) = Some(msg);
+                                }
+                                Ok(db)
+                            }
+                            Err(de) => self.move_corrupt_aside(&format!(
+                                "data file could not be repaired (duplicate ids: {de})"
+                            )),
+                        }
+                    }
+                    None => self.move_corrupt_aside(&format!("data file corrupt ({e})")),
+                }
             }
         }
     }

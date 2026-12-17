@@ -4,6 +4,8 @@ use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
+use crate::timeparse::MAX_SECS;
+
 pub const DB_VERSION: u32 = 1;
 pub const SOUNDS: [&str; 5] = ["chimes", "bell", "pulse", "digital", "silent"];
 
@@ -53,7 +55,9 @@ pub fn next_on_days(
         let d = first + Duration::days(i);
         let wd = d.weekday().num_days_from_sunday() as u8;
         if days.contains(&wd) {
-            if let Some(c) = Local.from_local_datetime(&d.and_time(time)).single() {
+            // earliest(): ambiguous (DST overlap) times use the first
+            // occurrence; only a gap (None) is skipped.
+            if let Some(c) = Local.from_local_datetime(&d.and_time(time)).earliest() {
                 if c > after {
                     return Some(c);
                 }
@@ -101,7 +105,10 @@ impl Reminder {
     /// skip to the next slot in the future (no burst of missed intervals).
     pub fn complete(&mut self, now: DateTime<Local>) {
         if !self.repeat_days.is_empty() {
-            match next_on_days(&self.repeat_days, now, self.due.time(), now) {
+            // Search strictly after the later of now/due so completing
+            // early does not re-arm the current occurrence.
+            let after = now.max(self.due);
+            match next_on_days(&self.repeat_days, after, self.due.time(), after) {
                 Some(n) => {
                     self.due = n;
                     self.fired = false;
@@ -162,7 +169,15 @@ impl Default for Db {
 
 impl Db {
     /// Bring older files (v0.1 had no version field) up to date.
-    pub fn migrate(&mut self) {
+    /// Errors on a future version instead of silently downgrading it;
+    /// callers must leave such a file untouched for a newer binary.
+    pub fn migrate(&mut self) -> Result<()> {
+        if self.version > DB_VERSION {
+            bail!(
+                "data file version {} is newer than supported version {DB_VERSION}; refusing to downgrade",
+                self.version
+            );
+        }
         if self.version < 1 {
             for r in &mut self.reminders {
                 if r.created.is_none() {
@@ -174,6 +189,32 @@ impl Db {
         let max = self.reminders.iter().map(|r| r.id).max().unwrap_or(0);
         if self.next_id < max {
             self.next_id = max;
+        }
+        self.sanitize();
+        Ok(())
+    }
+
+    /// Repair fields that bypassed add_full validation (hand-edited or
+    /// older files): drop empty messages, normalize repeats, and reset
+    /// out-of-range snooze/sound to defaults.
+    pub fn sanitize(&mut self) {
+        self.reminders.retain(|r| !r.message.trim().is_empty());
+        for r in &mut self.reminders {
+            r.message = r.message.trim().to_string();
+            r.repeat_days.retain(|d| *d <= 6);
+            r.repeat_days.sort_unstable();
+            r.repeat_days.dedup();
+            if let Some(s) = r.repeat_secs {
+                if s <= 0 || s > MAX_SECS {
+                    r.repeat_secs = None;
+                }
+            }
+            if !(1..=604_800).contains(&r.snooze_secs) {
+                r.snooze_secs = default_snooze();
+            }
+            if !SOUNDS.contains(&r.sound.as_str()) {
+                r.sound = default_sound();
+            }
         }
     }
 
@@ -203,14 +244,23 @@ impl Db {
 
     pub fn add_full(&mut self, n: NewReminder, now: DateTime<Local>) -> Result<u64> {
         let message = validate_message(&n.message)?;
+        if n.repeat_secs.is_some() && !n.repeat_days.is_empty() {
+            bail!("repeat_secs and repeat_days cannot both be set");
+        }
         if let Some(s) = n.repeat_secs {
             if s <= 0 {
                 bail!("repeat interval must be positive");
+            }
+            if s > MAX_SECS {
+                bail!("repeat interval is too large");
             }
         }
         if n.repeat_days.iter().any(|d| *d > 6) {
             bail!("repeat day out of range");
         }
+        let mut repeat_days = n.repeat_days;
+        repeat_days.sort_unstable();
+        repeat_days.dedup();
         validate_sound(&n.sound)?;
         if n.snooze_secs <= 0 || n.snooze_secs > 604_800 {
             bail!("snooze must be between 1 second and 7 days");
@@ -226,7 +276,7 @@ impl Db {
             tags: n.tags,
             snoozed_count: 0,
             description: n.description.trim().to_string(),
-            repeat_days: n.repeat_days,
+            repeat_days,
             sound: n.sound,
             snooze_secs: n.snooze_secs,
         });

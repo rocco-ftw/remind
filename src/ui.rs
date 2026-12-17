@@ -551,7 +551,7 @@ impl Dialog {
             let mut d = now
                 .date_naive()
                 .and_hms_opt(h, m, 0)
-                .and_then(|n| Local.from_local_datetime(&n).single())?;
+                .and_then(|n| Local.from_local_datetime(&n).earliest())?;
             if d <= now {
                 d += chrono::Duration::days(1);
             }
@@ -559,11 +559,20 @@ impl Dialog {
         } else {
             let nd = parse_date(date)?;
             let n = nd.and_hms_opt(h, m, 0)?;
-            Local.from_local_datetime(&n).single()?
+            Local.from_local_datetime(&n).earliest()?
         };
         if self.repeat {
+            // Anchor the scan at today when the base date is in the past, so
+            // an overdue repeat can still be saved (and resolves forward).
+            let start = base.date_naive().max(now.date_naive());
             for i in 0..15 {
-                let c = base + chrono::Duration::days(i);
+                let nd = start + chrono::Duration::days(i);
+                let Some(n) = nd.and_hms_opt(h, m, 0) else {
+                    continue;
+                };
+                let Some(c) = Local.from_local_datetime(&n).earliest() else {
+                    continue;
+                };
                 if self.days[c.weekday().num_days_from_sunday() as usize] && c > now {
                     return Some(c);
                 }
@@ -766,6 +775,12 @@ impl Layout {
     }
 
     pub fn hit(&self, x: f32, y: f32, hovered_card: Option<u64>) -> Option<Action> {
+        // The toast paints over the dialog, so its Dismiss is tested first.
+        if let Some((_, dismiss)) = &self.toast {
+            if dismiss.contains(x, y) {
+                return Some(Action::ToastDismiss);
+            }
+        }
         // A modal dialog swallows everything underneath it.
         if let Some(d) = &self.dialog {
             if !d.panel.inset(1.0).contains(x, y) {
@@ -798,11 +813,14 @@ impl Layout {
                 // A click anywhere else only dismisses the picker.
                 return Some(Action::DlgCalClose);
             }
-            if let Some((_, items)) = &d.menu {
+            if let Some((menu, items)) = &d.menu {
                 for (i, r) in items.iter().enumerate() {
                     if r.contains(x, y) {
                         return Some(Action::DlgMenu(i as u8));
                     }
+                }
+                if menu.contains(x, y) {
+                    return None;
                 }
             }
             if d.del.is_some_and(|r| r.contains(x, y)) {
@@ -866,11 +884,6 @@ impl Layout {
             }
             return None;
         }
-        if let Some((_, dismiss)) = &self.toast {
-            if dismiss.contains(x, y) {
-                return Some(Action::ToastDismiss);
-            }
-        }
         if let Some(s) = &self.settings {
             for (i, r) in s.field.iter().enumerate() {
                 if r.contains(x, y) {
@@ -903,24 +916,37 @@ impl Layout {
         if self.btn_test.contains(x, y) {
             return Some(Action::Test);
         }
-        if self.btn_new.contains(x, y) || self.empty_btn.is_some_and(|r| r.contains(x, y)) {
+        if self.btn_new.contains(x, y) {
             return Some(Action::New);
         }
-        if self.fold.contains(x, y) {
+        // Scroll-area controls are clipped at the scroll viewport when
+        // painted, so they are only hittable inside it; content scrolled
+        // under the fixed header must not take clicks there. Header
+        // controls above are intentionally not gated.
+        let in_scroll = self.scroll.contains(x, y);
+        if in_scroll && self.empty_btn.is_some_and(|r| r.contains(x, y)) {
+            return Some(Action::New);
+        }
+        if in_scroll && self.fold.contains(x, y) {
             return Some(Action::Fold);
         }
-        if self.tag_chip.is_some_and(|r| r.contains(x, y)) {
+        if in_scroll && self.tag_chip.is_some_and(|r| r.contains(x, y)) {
             return Some(Action::ClearTag);
         }
-        for (action, r) in &self.bulk_buttons {
-            if r.contains(x, y) {
-                return Some(action.clone());
+        if in_scroll {
+            for (action, r) in &self.bulk_buttons {
+                if r.contains(x, y) {
+                    return Some(action.clone());
+                }
+            }
+            for (tab, r) in &self.tab_rects {
+                if r.contains(x, y) {
+                    return Some(Action::Tab(*tab));
+                }
             }
         }
-        for (tab, r) in &self.tab_rects {
-            if r.contains(x, y) {
-                return Some(Action::Tab(*tab));
-            }
+        if !in_scroll {
+            return None;
         }
         for card in &self.cards {
             if card.check.contains(x, y) {
@@ -946,6 +972,9 @@ impl Layout {
 
     /// Which card the pointer is over, for the hover lift and action reveal.
     pub fn card_at(&self, x: f32, y: f32) -> Option<u64> {
+        if !self.scroll.contains(x, y) {
+            return None;
+        }
         self.cards
             .iter()
             .find(|c| c.rect.contains(x, y))
@@ -1429,14 +1458,22 @@ impl Ui {
                 }
                 return None;
             }
-            if d.cal_open && key == Key::Escape {
-                d.cal_open = false;
+            if d.cal_open {
+                // The picker owns the keyboard: Enter/Tab confirm-close it
+                // (Tab is swallowed so focus does not jump), everything else
+                // is swallowed too so typing/arrows cannot edit the obscured
+                // date field. Escape closes as before.
+                match key {
+                    Key::Escape | Key::Enter | Key::Tab => d.cal_open = false,
+                    _ => {}
+                }
                 return None;
             }
             match key {
                 Key::Escape => return Some(Action::DlgClose),
                 Key::Tab => {
                     d.focus = match (d.focus, shift) {
+                        (None, true) => Some(3),
                         (None, _) => Some(0),
                         (Some(0), true) => None,
                         (Some(i), true) => Some(i - 1),
@@ -1481,6 +1518,7 @@ impl Ui {
                 Key::Escape => f.focus = None,
                 Key::Tab => {
                     f.focus = match (f.focus, shift) {
+                        (None, true) => Some(2),
                         (None, _) => Some(0),
                         (Some(0), true) => None,
                         (Some(i), true) => Some(i - 1),
@@ -1561,15 +1599,56 @@ impl Ui {
         } else {
             (38.0, 20.0)
         };
-        // Stacked `.page-head` is a column: h1, 14px gap, then the actions.
-        let head_content_h = if stacked && !self.view_settings {
-            h1_lh + 14.0 + 36.0
+        // Header actions (dashboard only): at narrow non-stacked widths the
+        // row would start before the "Dashboard" heading ends. Shrink the
+        // search field first (below); if even a 120px field cannot fit
+        // beside the heading, drop the actions under it like the stacked
+        // column. Wider bands and the stacked path are unaffected.
+        let heading_w = if stacked || self.view_settings {
+            0.0
         } else {
-            let lede_h = if compact_head || self.view_settings {
-                0.0
-            } else {
-                8.0 + 14.5 * 1.5
-            };
+            self.text
+                .measure("Dashboard", &serif(h1_size, self.theme.ink), scale)
+                .width
+        };
+        let test_w = 2.0
+            + 30.0
+            + 16.0
+            + 8.0
+            + self
+                .text
+                .measure(
+                    "Test",
+                    &sans_control(13.5, Weight::MEDIUM, self.theme.ink),
+                    scale,
+                )
+                .width;
+        let new_w = 2.0
+            + 30.0
+            + 16.0
+            + 8.0
+            + self
+                .text
+                .measure(
+                    "New reminder",
+                    &sans_control(13.5, Weight::MEDIUM, self.theme.ink),
+                    scale,
+                )
+                .width;
+        let lede_h = if compact_head || self.view_settings {
+            0.0
+        } else {
+            8.0 + 14.5 * 1.5
+        };
+        let actions_below = !stacked
+            && !self.view_settings
+            && heading_w > 0.0
+            && 120.0 + 9.0 + test_w + 9.0 + new_w > header_w - heading_w - 16.0;
+
+        // Stacked `.page-head` is a column: h1, 14px gap, then the actions.
+        let head_content_h = if (stacked && !self.view_settings) || actions_below {
+            h1_lh + lede_h + 14.0 + 36.0
+        } else {
             h1_lh + lede_h
         };
         let head_h = head_pad_top + head_content_h + head_pad_bottom + 1.0;
@@ -1635,6 +1714,9 @@ impl Ui {
             x += sw + 4.0;
             for name in tags {
                 let tw = nav_w(self, &name);
+                if x + tw > w {
+                    break;
+                }
                 l.tags.push((name, R::new(x, 11.0, tw, 34.0)));
                 x += tw + 4.0;
             }
@@ -1683,45 +1765,35 @@ impl Ui {
 
         // -------------------------------------------------------------- header
         // `box-sizing: border-box`: the 1px borders sit outside the 15px padding.
-        let test_w = 2.0
-            + 30.0
-            + 16.0
-            + 8.0
-            + self
-                .text
-                .measure(
-                    "Test",
-                    &sans_control(13.5, Weight::MEDIUM, self.theme.ink),
-                    scale,
-                )
-                .width;
-        let new_w = 2.0
-            + 30.0
-            + 16.0
-            + 8.0
-            + self
-                .text
-                .measure(
-                    "New reminder",
-                    &sans_control(13.5, Weight::MEDIUM, self.theme.ink),
-                    scale,
-                )
-                .width;
-        let search_w = if stacked {
+        // (`test_w`/`new_w` were measured above, beside the heading width.)
+        let mut search_w = if stacked {
             (header_w - 18.0 - test_w - new_w).max(0.0)
         } else if compact_head {
             196.0
         } else {
             240.0
         };
+        if !stacked && !actions_below {
+            // Shrink the search field (min 120px) so the actions start at
+            // or after the heading's end instead of overlapping it.
+            let avail = header_w - heading_w - 16.0;
+            if search_w + 9.0 + test_w + 9.0 + new_w > avail {
+                search_w = (avail - 9.0 - test_w - 9.0 - new_w).max(120.0);
+            }
+        } else if actions_below {
+            // Full-width row under the heading: fit it exactly, like stacked.
+            search_w = search_w.min((header_w - 18.0 - test_w - new_w).max(0.0));
+        }
         let total = search_w + 9.0 + test_w + 9.0 + new_w;
-        let ax = if stacked {
+        let ax = if stacked || actions_below {
             header_x
         } else {
             (header_x + header_w - total).max(header_x)
         };
         let ay = if stacked {
             l.header.y + h1_lh + 14.0
+        } else if actions_below {
+            l.header.y + h1_lh + lede_h + 14.0
         } else if compact_head {
             l.header.y + (head_content_h - 36.0) / 2.0
         } else {
@@ -2157,6 +2229,11 @@ impl Ui {
         let check_h = 20.25;
         let gap = 14.0;
 
+        // The "Next occurrence" link sits below the date field; reserve its
+        // row (plus the usual gap after it) so Tags starts below it.
+        let has_next = !d.date.text.trim().is_empty() && d.editing.is_none();
+        let next_extra: f32 = if has_next { 25.5 } else { 0.0 };
+
         let mut ch: f32 = head_h
             + gap
             + spinner_h
@@ -2169,6 +2246,7 @@ impl Ui {
             + gap
             + row_h
             + gap
+            + next_extra
             + row_h
             + gap
             + check_h
@@ -2263,10 +2341,10 @@ impl Ui {
         // Date.
         icon(2, ox, y + 19.0);
         dl.field[2] = R::new(ox + 32.0, y, cw - 32.0, 38.0);
-        if !d.date.text.trim().is_empty() && d.editing.is_none() {
+        if has_next {
             dl.next = Some(R::new(ox + 32.0, y + 44.0, 120.0, 19.5));
         }
-        y += 38.0 + gap;
+        y += 38.0 + gap + next_extra;
 
         // Tags.
         icon(3, ox, y + 19.0);
@@ -2510,6 +2588,7 @@ impl Ui {
         let head_h = 21.75;
         let check = R::new(cx, yy + (head_h - 16.0) / 2.0, 16.0, 16.0);
         let title = R::new(cx + 24.0, yy, cw - 24.0, head_h);
+        let title_y = yy;
         yy += head_h + 12.0;
 
         // `.card-actions`: a 33px pill floating over the end of the title.
@@ -2527,7 +2606,7 @@ impl Ui {
         let n = acts.len() as f32;
         let box_w = 46.0 + n * 27.0 + (n - 1.0) + 3.0;
         let box_x = (x + w - 14.0) - box_w;
-        let box_y = yy + head_h / 2.0 - 16.5;
+        let box_y = title_y + head_h / 2.0 - 16.5;
         let actions = R::new(box_x, box_y, box_w, 33.0);
         let mut action_rects = Vec::with_capacity(acts.len());
         for (k, a) in acts.iter().enumerate() {
@@ -2993,16 +3072,26 @@ impl Ui {
         let text_x = l.search.x + 13.0 + icon + 8.0;
         let text_y = l.search.y + (36.0 - 20.25) / 2.0;
         let style = sans_control(13.5, Weight::NORMAL, t.ink);
+        let mut caret_rel = 0.0f32;
         if self.search.text.is_empty() {
             let ph = sans_control(13.5, Weight::NORMAL, t.faint);
             self.text.draw(c, text_x, text_y, "Search", &ph);
         } else {
-            self.text.draw(c, text_x, text_y, &self.search.text, &style);
+            // Inner width: text starts after the icon, ends 13px before the
+            // right edge, mirroring the field padding.
+            let inner_w = (l.search.right() - 13.0 - text_x).max(0.0);
+            let search_text = self.search.text.clone();
+            let search_caret = self.search.caret;
+            let (visible, shift, rel) =
+                self.hscroll_window(&search_text, Some(search_caret), &style, c.scale, inner_w);
+            caret_rel = rel;
+            self.text.draw(c, text_x + shift, text_y, &visible, &style);
         }
         if self.search_focus && self.caret_on() {
-            let prefix: String = self.search.text.chars().take(self.search.caret).collect();
-            let w = self.text.measure(&prefix, &style, c.scale).width;
-            c.fill(R::new(text_x + w, l.search.y + 9.0, 1.0, 18.0), t.ink);
+            c.fill(
+                R::new(text_x + caret_rel, l.search.y + 9.0, 1.0, 18.0),
+                t.ink,
+            );
         }
 
         self.button(
@@ -3833,6 +3922,65 @@ impl Ui {
         }
     }
 
+    /// Horizontal scroll window for a single-line field: returns the visible
+    /// substring (a clip by character range, so glyphs never spill past the
+    /// field), how far to shift it from the field's text x, and the caret's
+    /// x relative to that text x. Short text is returned unchanged at 0, so
+    /// normal painting is pixel-identical.
+    fn hscroll_window(
+        &mut self,
+        text: &str,
+        caret: Option<usize>,
+        style: &TextStyle,
+        scale: f32,
+        inner_w: f32,
+    ) -> (String, f32, f32) {
+        let chars: Vec<char> = text.chars().collect();
+        let n = chars.len();
+        let caret_idx = caret.unwrap_or(0).min(n);
+        let prefix_caret: String = chars[..caret_idx].iter().collect();
+        let prefix_w = self.text.measure(&prefix_caret, style, scale).width;
+        let total_w = self.text.measure(text, style, scale).width;
+        if inner_w <= 0.0 || total_w <= inner_w {
+            return (text.to_string(), 0.0, prefix_w);
+        }
+        let avail = (inner_w - 2.0).max(1.0);
+        let offset = (prefix_w - avail).max(0.0).min((total_w - avail).max(0.0));
+        let caret_rel = prefix_w - offset;
+        // First character whose prefix reaches the window's left edge.
+        let mut lo = 0usize;
+        let mut hi = n;
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let cand: String = chars[..mid].iter().collect();
+            if self.text.measure(&cand, style, scale).width >= offset {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        let start = lo;
+        let start_w = {
+            let cand: String = chars[..start].iter().collect();
+            self.text.measure(&cand, style, scale).width
+        };
+        // Last character whose prefix fits inside the window's right edge.
+        let mut lo = start;
+        let mut hi = n;
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let cand: String = chars[..mid].iter().collect();
+            if self.text.measure(&cand, style, scale).width <= offset + avail {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let end = lo.max(start).max(caret_idx);
+        let visible: String = chars[start..end.min(n)].iter().collect();
+        (visible, start_w - offset, caret_rel)
+    }
+
     /// A `.field`: 38px, radius 10, 12px inline padding, optional caret.
     #[allow(clippy::too_many_arguments)] // Drawing parameters mirror the CSS field.
     fn field(
@@ -3869,18 +4017,20 @@ impl Ui {
         let style = sans_control(14.0, Weight::NORMAL, color).line_height(1.5);
         let top = r.y + (38.0 - 21.0) / 2.0;
         let x = r.x + 13.0;
+        // Long text scrolls horizontally so the caret end stays visible
+        // instead of spilling past the field's right edge.
+        let mut caret_rel = 0.0f32;
         if text.is_empty() {
             let ph = sans_control(14.0, Weight::NORMAL, t.faint).line_height(1.5);
             self.text.draw(c, x, top, placeholder, &ph);
         } else {
-            self.text.draw(c, x, top, text, &style);
+            let inner_w = (r.w - 26.0).max(0.0);
+            let (visible, shift, rel) = self.hscroll_window(text, caret, &style, c.scale, inner_w);
+            caret_rel = rel;
+            self.text.draw(c, x + shift, top, &visible, &style);
         }
-        if let Some(caret) = caret {
-            if focused && self.caret_on() {
-                let prefix: String = text.chars().take(caret).collect();
-                let w = self.text.measure(&prefix, &style, c.scale).width;
-                c.fill(R::new(x + w, r.y + 9.0, 1.0, 20.0), color);
-            }
+        if caret.is_some() && focused && self.caret_on() {
+            c.fill(R::new(x + caret_rel, r.y + 9.0, 1.0, 20.0), color);
         }
     }
 
@@ -4052,13 +4202,46 @@ impl Ui {
         if focused && self.caret_on() {
             if let Some(caret) = caret {
                 let prefix: String = text.chars().take(caret).collect();
-                let last = prefix.rsplit('\n').next().unwrap_or("");
-                let lines = prefix.matches('\n').count();
-                let w = self.text.measure(last, &style, c.scale).width;
-                c.fill(
-                    R::new(x + w, top + lines as f32 * 21.0 + 2.0, 1.0, 17.0),
-                    color,
-                );
+                let explicit = prefix.matches('\n').count();
+                // Wrapped line count comes from the shaped height (21px
+                // lines at 14px/1.5); it exceeds the explicit-newline count
+                // only when soft wrap has added rows before the caret.
+                let lh = 21.0;
+                let wrapped =
+                    (self.text.measure(&prefix, &style, c.scale).height / lh).round() as usize;
+                let (row, w) = if wrapped > explicit + 1 {
+                    // Soft-wrapped: the last break is the largest prefix
+                    // still fitting in `wrapped - 1` lines (prefix heights
+                    // are monotonic, and measuring prefixes from the start
+                    // reproduces the real wrap breaks). The caret sits
+                    // after that break on the final wrapped line.
+                    let chars: Vec<char> = prefix.chars().collect();
+                    let limit = (wrapped - 1) as f32 * lh + 0.5;
+                    let mut lo = 0usize;
+                    let mut hi = chars.len();
+                    while lo < hi {
+                        let mid = (lo + hi).div_ceil(2);
+                        let cand: String = chars[..mid].iter().collect();
+                        if self.text.measure(&cand, &style, c.scale).height <= limit {
+                            lo = mid;
+                        } else {
+                            hi = mid - 1;
+                        }
+                    }
+                    let mut start = lo;
+                    if start < chars.len() && chars[start] == '\n' {
+                        start += 1;
+                    }
+                    let seg: String = chars[start..].iter().collect();
+                    let mut plain = style;
+                    plain.wrap = false;
+                    plain.max_width = None;
+                    (wrapped - 1, self.text.measure(&seg, &plain, c.scale).width)
+                } else {
+                    let last = prefix.rsplit('\n').next().unwrap_or("");
+                    (explicit, self.text.measure(last, &style, c.scale).width)
+                };
+                c.fill(R::new(x + w, top + row as f32 * lh + 2.0, 1.0, 17.0), color);
             }
         }
     }

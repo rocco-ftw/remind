@@ -13,6 +13,7 @@ pub fn parse_duration(input: &str) -> Result<Duration> {
     }
     let mut total: i64 = 0;
     let mut num = String::new();
+    let mut seen = [false; 5];
     for c in s.chars() {
         if c.is_ascii_digit() {
             num.push(c);
@@ -25,14 +26,18 @@ pub fn parse_duration(input: &str) -> Result<Duration> {
             .parse()
             .map_err(|_| anyhow!("expected a number before '{c}' in '{input}'"))?;
         num.clear();
-        let mult: i64 = match c {
-            's' => 1,
-            'm' => 60,
-            'h' => 3600,
-            'd' => 86_400,
-            'w' => 604_800,
+        let (mult, unit) = match c {
+            's' => (1, 0),
+            'm' => (60, 1),
+            'h' => (3600, 2),
+            'd' => (86_400, 3),
+            'w' => (604_800, 4),
             _ => bail!("unknown unit '{c}' in '{input}' (use s, m, h, d, w)"),
         };
+        if seen[unit] {
+            bail!("duplicate unit '{c}' in '{input}'");
+        }
+        seen[unit] = true;
         total = n
             .checked_mul(mult)
             .and_then(|v| total.checked_add(v))
@@ -194,6 +199,8 @@ mod tests {
         assert!(parse_duration("0m").is_err());
         assert!(parse_duration("3x").is_err());
         assert!(parse_duration("99999999999w").is_err());
+        assert!(parse_duration("1h1h").is_err());
+        assert!(parse_duration("5m5m").is_err());
     }
 
     #[test]

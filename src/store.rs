@@ -86,14 +86,21 @@ impl Store {
     fn save(&self, db: &Db) -> Result<()> {
         let tmp = self.path.with_extension("tmp");
         let json = serde_json::to_string_pretty(db).context("cannot serialize data")?;
-        let mut f =
-            File::create(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
-        f.write_all(json.as_bytes())
-            .with_context(|| format!("cannot write {}", tmp.display()))?;
-        f.sync_all().context("cannot flush data file")?;
-        drop(f);
-        fs::rename(&tmp, &self.path)
-            .with_context(|| format!("cannot replace {}", self.path.display()))
+        let result = (|| {
+            let mut f =
+                File::create(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+            f.write_all(json.as_bytes())
+                .with_context(|| format!("cannot write {}", tmp.display()))?;
+            f.sync_all().context("cannot flush data file")?;
+            drop(f);
+            fs::rename(&tmp, &self.path)
+                .with_context(|| format!("cannot replace {}", self.path.display()))
+        })();
+        if result.is_err() {
+            // Don't leave a stale temp file behind on failure.
+            let _ = fs::remove_file(&tmp);
+        }
+        result
     }
 
     /// Takes the lock file and loads the database under it. The lock guard

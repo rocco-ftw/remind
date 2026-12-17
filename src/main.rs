@@ -113,6 +113,15 @@ impl Notifier for PopupNotifier {
     }
 }
 
+/// The live notifier chain: sound, then popup queue, then system fallback.
+/// Rebuilt on settings save — always with the popup queue attached.
+fn make_notifier(queue: Arc<Mutex<Vec<Reminder>>>, timeout_secs: u32) -> Arc<dyn Notifier> {
+    SoundNotifier::wrap(Arc::new(PopupNotifier {
+        queue,
+        fallback: SystemNotifier { timeout_secs },
+    }))
+}
+
 /// Rolling frame timing, summarised every 60 frames when `REMIND_FRAME_DEBUG`
 /// is set. Interval is measured between redraw starts, which is what the user
 /// actually perceives while moving the mouse.
@@ -183,12 +192,7 @@ impl App {
             .default_time_of_day()
             .unwrap_or_else(|_| NaiveTime::from_hms_opt(9, 0, 0).unwrap());
         let toast_queue = Arc::new(Mutex::new(Vec::new()));
-        let notifier = SoundNotifier::wrap(Arc::new(PopupNotifier {
-            queue: toast_queue.clone(),
-            fallback: SystemNotifier {
-                timeout_secs: cfg.notification_timeout_secs,
-            },
-        }));
+        let notifier = make_notifier(toast_queue.clone(), cfg.notification_timeout_secs);
         let dark = !matches!(cfg.theme.as_str(), "light");
         let mut ui = ui::Ui::new(dark);
         if let Some(s) = &store {
@@ -740,9 +744,8 @@ impl App {
                 if let Ok(t) = self.cfg.default_time_of_day() {
                     self.default_time = t;
                 }
-                self.notifier = SoundNotifier::wrap(Arc::new(SystemNotifier {
-                    timeout_secs: self.cfg.notification_timeout_secs,
-                }));
+                self.notifier =
+                    make_notifier(self.toast_queue.clone(), self.cfg.notification_timeout_secs);
                 self.last_tick = Instant::now();
             }
             Err(e) => self.ui.settings_form.error = Some(format!("{e:#}")),

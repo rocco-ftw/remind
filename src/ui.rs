@@ -5196,7 +5196,9 @@ fn paint_chrome(pixmap: &mut Pixmap, w: u32, h: u32, scale: f32, t: &Theme, stac
     };
     let logical_h = h as f32 / scale;
 
-    let bg = if t.dark { 0.0f32 } else { 255.0f32 };
+    // Light canvas is a soft gray (see `Theme::light`), not pure white, so
+    // white cards separate from it.
+    let bg = if t.dark { 0.0f32 } else { 243.0f32 };
     let fg = if t.dark { 255.0f32 } else { 0.0f32 };
 
     for py in 0..h {

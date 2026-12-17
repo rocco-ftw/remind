@@ -104,22 +104,26 @@ impl Theme {
         }
     }
 
+    /// Light palette. Deliberately diverges from the stylesheet's pure-white
+    /// canvas: a soft gray canvas (#f3f3f3, matched in `paint_chrome`) lets
+    /// white cards and panels separate from the background, with stronger
+    /// hairlines and darker secondary text than the CSS tokens.
     pub fn light() -> Theme {
         Theme {
             dark: false,
-            bg: rgb(0xffffff),
+            bg: rgb(0xf3f3f3),
             surface: rgb(0xfbfbfb),
             raise: rgb(0xf4f4f5),
             panel_top: rgb(0xffffff),
-            panel_bottom: rgb(0xf7f7f8),
-            surface_fade: rgba(255, 255, 255, 0.97),
-            hover: rgba(0, 0, 0, 0.035),
-            select: rgba(0, 0, 0, 0.06),
-            line: rgba(0, 0, 0, 0.085),
-            line_strong: rgba(0, 0, 0, 0.18),
+            panel_bottom: rgb(0xe9eaea),
+            surface_fade: rgba(243, 243, 243, 0.97),
+            hover: rgba(0, 0, 0, 0.055),
+            select: rgba(0, 0, 0, 0.10),
+            line: rgba(0, 0, 0, 0.13),
+            line_strong: rgba(0, 0, 0, 0.26),
             ink: rgb(0x0a0a0a),
             muted: rgb(0x5f6366),
-            faint: rgb(0x8e9194),
+            faint: rgb(0x666b6f),
             btn_bg: rgb(0x0a0a0a),
             btn_fg: rgb(0xffffff),
             btn_hover: rgb(0x2a2a2a),
@@ -176,7 +180,7 @@ impl Theme {
     pub fn card_select(&self) -> (Color, Color) {
         self.duo(
             (rgb(0x16161a), rgb(0x0a0a0c)),
-            (rgb(0xf1f1f3), rgb(0xe8e8eb)),
+            (rgb(0xffffff), rgb(0xe2e3e3)),
         )
     }
 

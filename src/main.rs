@@ -163,10 +163,10 @@ impl FrameStats {
 
 /// Accumulates wheel `dy` into a scroll target; pixel deltas (trackpads)
 /// also move the displayed offset directly.
-fn scroll_by(cur: &mut f32, tgt: &mut f32, dy: f32, smooth: bool) {
-    *tgt += dy;
+fn scroll_by(state: &mut ui::ScrollState, dy: f32, smooth: bool) {
+    state.target += dy;
     if !smooth {
-        *cur = *tgt;
+        state.offset = state.target;
     }
 }
 
@@ -810,29 +810,14 @@ impl App {
             {
                 self.step_minute(step);
             } else {
-                scroll_by(
-                    &mut self.ui.dialog_scroll,
-                    &mut self.ui.dialog_scroll_target,
-                    dy,
-                    smooth,
-                );
+                scroll_by(&mut self.ui.dialog_scroll, dy, smooth);
                 scrolled = true;
             }
         } else if l.settings.is_some() {
-            scroll_by(
-                &mut self.ui.settings_scroll,
-                &mut self.ui.settings_scroll_target,
-                dy,
-                smooth,
-            );
+            scroll_by(&mut self.ui.settings_scroll, dy, smooth);
             scrolled = true;
         } else {
-            scroll_by(
-                &mut self.ui.page_scroll,
-                &mut self.ui.page_scroll_target,
-                dy,
-                smooth,
-            );
+            scroll_by(&mut self.ui.page_scroll, dy, smooth);
             scrolled = true;
         }
         if scrolled {

@@ -1200,6 +1200,42 @@ fn boxed(c: &mut Canvas, r: R, radius: f32, bg: Color, border: Color) {
     c.fill_ring_rr(sr, rad, sr.inset(1.0), (rad - 1.0).max(0.0), border);
 }
 
+/// One scrollable surface: the displayed `offset` eases toward the wheel
+/// `target` in `step` (browser-style smooth scrolling) instead of jumping
+/// a whole notch per wheel event.
+#[derive(Clone, Copy, Default)]
+pub struct ScrollState {
+    pub offset: f32,
+    pub target: f32,
+}
+
+impl ScrollState {
+    pub fn clamp(&mut self, max: f32) {
+        self.offset = self.offset.clamp(0.0, max);
+        self.target = self.target.clamp(0.0, max);
+    }
+
+    pub fn reset(&mut self) {
+        self.offset = 0.0;
+        self.target = 0.0;
+    }
+
+    /// Exponential easing (about 200ms to settle). Returns true while
+    /// still moving, so the caller keeps redrawing at frame rate.
+    fn step(&mut self, dt: std::time::Duration) -> bool {
+        const TAU_SECS: f32 = 0.09;
+        let diff = self.target - self.offset;
+        if diff.abs() < 0.5 {
+            self.offset = self.target;
+            false
+        } else {
+            let k = 1.0 - (-dt.as_secs_f32() / TAU_SECS).exp();
+            self.offset += diff * k;
+            true
+        }
+    }
+}
+
 pub struct Ui {
     pub theme: Theme,
     pub text: TextSystem,
@@ -1213,15 +1249,9 @@ pub struct Ui {
     pub search: Input,
     pub compact: bool,
     pub dialog: Option<Dialog>,
-    pub dialog_scroll: f32,
-    pub page_scroll: f32,
-    pub settings_scroll: f32,
-    /// Wheel targets for the three scroll offsets above; the displayed
-    /// offsets ease toward these in `animate_scrolls` (browser-style smooth
-    /// scrolling) instead of jumping a whole notch per wheel event.
-    pub dialog_scroll_target: f32,
-    pub page_scroll_target: f32,
-    pub settings_scroll_target: f32,
+    pub dialog_scroll: ScrollState,
+    pub page_scroll: ScrollState,
+    pub settings_scroll: ScrollState,
     pub settings_form: SettingsForm,
     pub search_focus: bool,
     pub toast: Option<(String, std::time::Instant)>,
@@ -1270,12 +1300,9 @@ impl Ui {
             search: Input::default(),
             compact: false,
             dialog: None,
-            dialog_scroll: 0.0,
-            page_scroll: 0.0,
-            settings_scroll: 0.0,
-            dialog_scroll_target: 0.0,
-            page_scroll_target: 0.0,
-            settings_scroll_target: 0.0,
+            dialog_scroll: ScrollState::default(),
+            page_scroll: ScrollState::default(),
+            settings_scroll: ScrollState::default(),
             settings_form: SettingsForm::default(),
             search_focus: false,
             toast: None,
@@ -1348,30 +1375,13 @@ impl Ui {
     /// over several frames instead of snapping. Returns true while any
     /// offset is still moving, so the caller keeps redrawing at frame rate.
     pub fn animate_scrolls(&mut self, dt: std::time::Duration) -> bool {
-        const TAU_SECS: f32 = 0.09;
-        let k = 1.0 - (-dt.as_secs_f32() / TAU_SECS).exp();
-        let mut moving = false;
-        for (cur, tgt) in [
-            (&mut self.dialog_scroll, &mut self.dialog_scroll_target),
-            (&mut self.page_scroll, &mut self.page_scroll_target),
-            (&mut self.settings_scroll, &mut self.settings_scroll_target),
-        ] {
-            let diff = *tgt - *cur;
-            if diff.abs() < 0.5 {
-                *cur = *tgt;
-            } else {
-                *cur += diff * k;
-                moving = true;
-            }
-        }
-        moving
+        self.dialog_scroll.step(dt) | self.page_scroll.step(dt) | self.settings_scroll.step(dt)
     }
 
     /// Opens the reminder dialog. The cached blurred backdrop belongs to the
     /// page underneath, so it has to be dropped.
     pub fn open_dialog(&mut self, d: Dialog) {
-        self.dialog_scroll = 0.0;
-        self.dialog_scroll_target = 0.0;
+        self.dialog_scroll.reset();
         self.dialog_bg = None;
         self.dialog_bg_panel = None;
         self.dialog = Some(d);
@@ -1379,8 +1389,7 @@ impl Ui {
 
     pub fn close_dialog(&mut self) {
         self.dialog = None;
-        self.dialog_scroll = 0.0;
-        self.dialog_scroll_target = 0.0;
+        self.dialog_scroll.reset();
     }
 
     /// `notify()` from `state.ts`: a dismissable toast at the bottom.
@@ -1779,9 +1788,8 @@ impl Ui {
         }
 
         let max_scroll = (content_h - l.scroll.h).max(0.0);
-        self.page_scroll = self.page_scroll.clamp(0.0, max_scroll);
-        self.page_scroll_target = self.page_scroll_target.clamp(0.0, max_scroll);
-        let scroll = self.page_scroll;
+        self.page_scroll.clamp(max_scroll);
+        let scroll = self.page_scroll.offset;
         if scroll > 0.0 && !empty {
             cards = self
                 .layout_cards(
@@ -2040,9 +2048,8 @@ impl Ui {
         let form_w = top_w.min(560.0);
 
         let max_scroll = (content_h - view_h).max(0.0);
-        self.settings_scroll = self.settings_scroll.clamp(0.0, max_scroll);
-        self.settings_scroll_target = self.settings_scroll_target.clamp(0.0, max_scroll);
-        let scroll = self.settings_scroll;
+        self.settings_scroll.clamp(max_scroll);
+        let scroll = self.settings_scroll.offset;
 
         let mut s = SettingsLayout {
             header: R::new(
@@ -2179,9 +2186,8 @@ impl Ui {
         let py = ((h - panel_h) / 2.0).round();
         let inner = R::new(px + 25.0, py + 25.0, cw, panel_h - 50.0);
         let max_dscroll = (ch - inner.h).max(0.0);
-        self.dialog_scroll_target = self.dialog_scroll_target.clamp(0.0, max_dscroll);
-        let scroll = self.dialog_scroll.clamp(0.0, max_dscroll);
-        self.dialog_scroll = scroll;
+        self.dialog_scroll.clamp(max_dscroll);
+        let scroll = self.dialog_scroll.offset;
         let ox = inner.x;
         let mut y = inner.y - scroll;
 

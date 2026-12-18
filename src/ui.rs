@@ -1204,19 +1204,21 @@ fn panel(c: &mut Canvas, t: &Theme, r: R, radius: f32) {
     // gradient starts on the first whole pixel row.
     let sr = snapped(r, c.scale);
     let rad = snap(radius, c.scale);
-    c.fill_rr_vgrad(sr, rad, t.panel_top, t.panel_bottom);
-    c.fill_ring_rr(sr, rad, sr.inset(1.0), (rad - 1.0).max(0.0), t.line);
     // Chrome composites the horizontal border rows against the mirrored end of
     // the background gradient; matching that keeps the hairlines identical.
     let top = over(t.line, panel_color(t, sr.y + sr.h - 0.5, sr.y, sr.bottom()));
     let bottom = over(t.line, panel_color(t, sr.y + 0.5, sr.y, sr.bottom()));
-    c.fill(R::new(sr.x + rad, sr.y, sr.w - 2.0 * rad, 1.0), top);
-    c.fill(
-        R::new(sr.x + rad, sr.bottom() - 1.0, sr.w - 2.0 * rad, 1.0),
-        bottom,
-    );
-    c.fill(
-        R::new(sr.x + rad, sr.y + 1.0, sr.w - 2.0 * rad, 1.0),
+    gradient_panel(
+        c,
+        r,
+        rad,
+        (rad - 1.0).max(0.0),
+        rad,
+        t.panel_top,
+        t.panel_bottom,
+        t.line,
+        Some(top),
+        Some(bottom),
         t.wash(0.045),
     );
 }
@@ -1227,6 +1229,116 @@ fn boxed(c: &mut Canvas, r: R, radius: f32, bg: Color, border: Color) {
     let rad = snap(radius, c.scale);
     c.fill_rr(sr, rad, bg);
     c.fill_ring_rr(sr, rad, sr.inset(1.0), (rad - 1.0).max(0.0), border);
+}
+
+/// Primary button chrome: drop shadow, gradient fill, ring, 1px top highlight.
+#[allow(clippy::too_many_arguments)]
+fn button_chrome_primary(
+    c: &mut Canvas,
+    r: R,
+    radius: f32,
+    inner_radius: f32,
+    highlight_inset: f32,
+    top: Color,
+    bottom: Color,
+    border: Color,
+    highlight: Color,
+    shadow_dy: f32,
+    shadow_blur: f32,
+    shadow_spread: f32,
+    shadow_color: Color,
+) {
+    c.drop_shadow(r, 0.0, shadow_dy, shadow_blur, shadow_spread, shadow_color);
+    let sr = snapped(r, c.scale);
+    c.fill_rr_vgrad(sr, radius, top, bottom);
+    c.fill_ring_rr(sr, radius, sr.inset(1.0), inner_radius, border);
+    c.fill(
+        R::new(
+            sr.x + highlight_inset,
+            sr.y + 1.0,
+            sr.w - 2.0 * highlight_inset,
+            1.0,
+        ),
+        highlight,
+    );
+}
+
+/// Secondary button chrome: solid fill plus ring, via `boxed`.
+fn button_chrome_plain(c: &mut Canvas, r: R, radius: f32, bg: Color, border: Color) {
+    boxed(c, r, radius, bg, border);
+}
+
+/// Shared `.field`/`textarea.field` chrome: optional focus ring (painted
+/// first), then the box fill and its ring.
+fn field_chrome(c: &mut Canvas, t: Theme, r: R, radius: f32, bg: Color, focused: bool) {
+    if focused {
+        let outer = R::new(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0);
+        c.fill_ring_rr(
+            snapped(outer, c.scale),
+            radius + 3.0,
+            snapped(r, c.scale),
+            radius,
+            t.focus_soft,
+        );
+    }
+    let sr = snapped(r, c.scale);
+    c.fill_rr(sr, radius, bg);
+    c.fill_ring_rr(
+        sr,
+        radius,
+        sr.inset(1.0),
+        radius - 1.0,
+        if focused { t.line_strong } else { t.line },
+    );
+}
+
+/// Gradient panel shell: snapped rect, vertical gradient, inset ring,
+/// optional mirrored border rows, then the 1px top highlight row.
+#[allow(clippy::too_many_arguments)]
+fn gradient_panel(
+    c: &mut Canvas,
+    r: R,
+    radius: f32,
+    inner_radius: f32,
+    highlight_inset: f32,
+    top: Color,
+    bottom: Color,
+    border: Color,
+    mirrored_top: Option<Color>,
+    mirrored_bottom: Option<Color>,
+    highlight: Color,
+) {
+    let sr = snapped(r, c.scale);
+    c.fill_rr_vgrad(sr, radius, top, bottom);
+    c.fill_ring_rr(sr, radius, sr.inset(1.0), inner_radius, border);
+    if let Some(color) = mirrored_top {
+        c.fill(R::new(sr.x + radius, sr.y, sr.w - 2.0 * radius, 1.0), color);
+    }
+    if let Some(color) = mirrored_bottom {
+        c.fill(
+            R::new(sr.x + radius, sr.bottom() - 1.0, sr.w - 2.0 * radius, 1.0),
+            color,
+        );
+    }
+    c.fill(
+        R::new(
+            sr.x + highlight_inset,
+            sr.y + 1.0,
+            sr.w - 2.0 * highlight_inset,
+            1.0,
+        ),
+        highlight,
+    );
+}
+
+/// Sidebar nav pill background: hover fill, or select fill when active.
+fn nav_pill(c: &mut Canvas, t: Theme, r: R, active: bool, hovered: bool) {
+    if hovered && !active {
+        c.fill_rr(r, 9.0, t.hover);
+    }
+    if active {
+        c.fill_rr(r, 9.0, t.select);
+    }
 }
 
 /// One scrollable surface: the displayed `offset` eases toward the wheel
@@ -2859,21 +2971,17 @@ impl Ui {
 
         if l.stacked {
             let active = !self.view_settings;
-            if hover == Some(Action::Dashboard) && !active {
-                c.fill_rr(l.nav_dash, 9.0, t.hover);
-            }
-            if active {
-                c.fill_rr(l.nav_dash, 9.0, t.select);
-            }
+            nav_pill(c, t, l.nav_dash, active, hover == Some(Action::Dashboard));
             self.nav_row(c, l.nav_dash, "grid", "Dashboard", None, active);
 
             let settings_active = self.view_settings;
-            if hover == Some(Action::Settings) && !settings_active {
-                c.fill_rr(l.nav_settings, 9.0, t.hover);
-            }
-            if settings_active {
-                c.fill_rr(l.nav_settings, 9.0, t.select);
-            }
+            nav_pill(
+                c,
+                t,
+                l.nav_settings,
+                settings_active,
+                hover == Some(Action::Settings),
+            );
             self.nav_row(
                 c,
                 l.nav_settings,
@@ -2885,21 +2993,14 @@ impl Ui {
 
             for (name, r) in &l.tags {
                 let on = hover == Some(Action::Tag(name.clone()));
-                if on {
-                    c.fill_rr(*r, 9.0, t.hover);
-                }
+                nav_pill(c, t, *r, false, on);
                 self.nav_row(c, *r, "tag", name, None, false);
             }
             return;
         }
 
         let active = !self.view_settings;
-        if hover == Some(Action::Dashboard) && !active {
-            c.fill_rr(l.nav_dash, 9.0, t.hover);
-        }
-        if active {
-            c.fill_rr(l.nav_dash, 9.0, t.select);
-        }
+        nav_pill(c, t, l.nav_dash, active, hover == Some(Action::Dashboard));
         self.nav_row(
             c,
             l.nav_dash,
@@ -2910,12 +3011,13 @@ impl Ui {
         );
 
         let settings_active = self.view_settings;
-        if hover == Some(Action::Settings) && !settings_active {
-            c.fill_rr(l.nav_settings, 9.0, t.hover);
-        }
-        if settings_active {
-            c.fill_rr(l.nav_settings, 9.0, t.select);
-        }
+        nav_pill(
+            c,
+            t,
+            l.nav_settings,
+            settings_active,
+            hover == Some(Action::Settings),
+        );
         self.nav_row(
             c,
             l.nav_settings,
@@ -2936,9 +3038,7 @@ impl Ui {
                     .filter(|x| x.tags.contains(name))
                     .count();
                 let on = hover == Some(Action::Tag(name.clone()));
-                if on {
-                    c.fill_rr(*r, 9.0, t.hover);
-                }
+                nav_pill(c, t, *r, false, on);
                 self.nav_row(c, *r, "tag", name, Some(count), false);
             }
         }
@@ -3133,33 +3233,27 @@ impl Ui {
             } else {
                 (26.0, -16.0, rgba(47, 124, 246, 0.85))
             };
-            c.drop_shadow(
+            button_chrome_primary(
+                c,
                 r,
-                0.0,
-                if hovered { 14.0 } else { 12.0 },
-                blur,
-                spread,
-                glow,
-            );
-            let sr = snapped(r, c.scale);
-            c.fill_rr_vgrad(sr, 12.0, top, bottom);
-            c.fill_ring_rr(
-                sr,
                 12.0,
-                sr.inset(1.0),
                 11.0,
+                12.0,
+                top,
+                bottom,
                 if hovered {
                     rgba(150, 195, 255, 0.7)
                 } else {
                     t.primary_border()
                 },
-            );
-            c.fill(
-                R::new(sr.x + 12.0, sr.y + 1.0, sr.w - 24.0, 1.0),
                 rgba(255, 255, 255, if hovered { 0.26 } else { 0.2 }),
+                if hovered { 14.0 } else { 12.0 },
+                blur,
+                spread,
+                glow,
             );
         } else {
-            boxed(
+            button_chrome_plain(
                 c,
                 r,
                 12.0,
@@ -3205,7 +3299,7 @@ impl Ui {
         } else {
             t.wash(0.02)
         };
-        boxed(c, r, 9.0, bg, border);
+        button_chrome_plain(c, r, 9.0, bg, border);
         let style = sans_control(12.5, Weight::MEDIUM, fg).line_height(1.5);
         self.text
             .draw_center(c, r.x, r.w, r.y + (29.0 - 18.75) / 2.0, label, &style);
@@ -3623,9 +3717,7 @@ impl Ui {
         // Checkbox.
         if card.selected {
             let cr = snapped(card.check, scale);
-            let cr_rad = snap(5.0, scale);
-            c.fill_rr(cr, cr_rad, t.brand);
-            c.fill_ring_rr(cr, cr_rad, cr.inset(1.0), (cr_rad - 1.0).max(0.0), t.brand);
+            boxed(c, card.check, 5.0, t.brand, t.brand);
             let mut pb = PathBuilder::new();
             pb.move_to(cr.x + 3.6, cr.y + 8.1);
             pb.line_to(cr.x + 6.4, cr.y + 10.9);
@@ -3756,10 +3848,7 @@ impl Ui {
 
         // Description.
         if let Some(inner) = card.inner {
-            let ir = snapped(inner, scale);
-            let irad = snap(12.0, scale);
-            c.fill_rr(ir, irad, t.wash(0.018));
-            c.fill_ring_rr(ir, irad, ir.inset(1.0), (irad - 1.0).max(0.0), t.line);
+            boxed(c, inner, 12.0, t.wash(0.018), t.line);
             if let Some(d) = card.desc_rect {
                 let style = body(
                     13.0,
@@ -3994,24 +4083,13 @@ impl Ui {
         color: Color,
     ) {
         let t = self.theme;
-        if focused {
-            let outer = R::new(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0);
-            c.fill_ring_rr(
-                snapped(outer, c.scale),
-                13.0,
-                snapped(r, c.scale),
-                10.0,
-                t.focus_soft,
-            );
-        }
-        let sr = snapped(r, c.scale);
-        c.fill_rr(sr, 10.0, t.wash(if focused { 0.04 } else { 0.024 }));
-        c.fill_ring_rr(
-            sr,
+        field_chrome(
+            c,
+            t,
+            r,
             10.0,
-            sr.inset(1.0),
-            9.0,
-            if focused { t.line_strong } else { t.line },
+            t.wash(if focused { 0.04 } else { 0.024 }),
+            focused,
         );
 
         let style = sans_control(14.0, Weight::NORMAL, color).line_height(1.5);
@@ -4167,24 +4245,13 @@ impl Ui {
         color: Color,
     ) {
         let t = self.theme;
-        if focused {
-            let outer = R::new(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0);
-            c.fill_ring_rr(
-                snapped(outer, c.scale),
-                13.0,
-                snapped(r, c.scale),
-                10.0,
-                t.focus_soft,
-            );
-        }
-        let sr = snapped(r, c.scale);
-        c.fill_rr(sr, 10.0, t.wash(if focused { 0.04 } else { 0.024 }));
-        c.fill_ring_rr(
-            sr,
+        field_chrome(
+            c,
+            t,
+            r,
             10.0,
-            sr.inset(1.0),
-            9.0,
-            if focused { t.line_strong } else { t.line },
+            t.wash(if focused { 0.04 } else { 0.024 }),
+            focused,
         );
 
         let x = r.x + 12.0;
@@ -4275,7 +4342,7 @@ impl Ui {
 
     fn plain_button(&mut self, c: &mut Canvas, r: R, label: &str, hovered: bool) {
         let t = self.theme;
-        boxed(
+        button_chrome_plain(
             c,
             r,
             12.0,
@@ -4301,30 +4368,24 @@ impl Ui {
             (t.primary_top(), t.primary_bottom())
         };
         let (blur, glow) = if hovered { (30.0, 0.9) } else { (26.0, 0.85) };
-        c.drop_shadow(
+        button_chrome_primary(
+            c,
             r,
-            0.0,
-            if hovered { 14.0 } else { 12.0 },
-            blur,
-            -16.0,
-            rgba(47, 124, 246, glow),
-        );
-        let sr = snapped(r, c.scale);
-        c.fill_rr_vgrad(sr, 12.0, top, bottom);
-        c.fill_ring_rr(
-            sr,
             12.0,
-            sr.inset(1.0),
             11.0,
+            12.0,
+            top,
+            bottom,
             if hovered {
                 rgba(150, 195, 255, 0.7)
             } else {
                 t.primary_border()
             },
-        );
-        c.fill(
-            R::new(sr.x + 12.0, sr.y + 1.0, sr.w - 24.0, 1.0),
             rgba(255, 255, 255, if hovered { 0.26 } else { 0.2 }),
+            if hovered { 14.0 } else { 12.0 },
+            blur,
+            -16.0,
+            rgba(47, 124, 246, glow),
         );
         let style = sans_control(13.5, Weight::MEDIUM, Color::WHITE);
         let m = self.text.measure(label, &style, c.scale);
@@ -4370,22 +4431,21 @@ impl Ui {
         let sr = snapped(dl.panel, c.scale);
         let rad = snap(20.0, c.scale);
         let (dlg_top, dlg_bot) = t.dialog_grad();
-        c.fill_rr_vgrad(sr, rad, dlg_top, dlg_bot);
         let grad = |k: f32| lerp_color(dlg_top, dlg_bot, k);
         // Chrome composites the horizontal border rows against the mirrored
         // end of the gradient (background-origin is the padding box), so the
         // rows are painted after the ring instead of under it.
-        c.fill_ring_rr(sr, rad, sr.inset(1.0), (rad - 1.0).max(0.0), t.line_strong);
-        c.fill(
-            R::new(sr.x + rad, sr.y, sr.w - 2.0 * rad, 1.0),
-            over(t.line_strong, grad(1.0)),
-        );
-        c.fill(
-            R::new(sr.x + rad, sr.bottom() - 1.0, sr.w - 2.0 * rad, 1.0),
-            over(t.line_strong, grad(0.0)),
-        );
-        c.fill(
-            R::new(sr.x + rad, sr.y + 1.0, sr.w - 2.0 * rad, 1.0),
+        gradient_panel(
+            c,
+            dl.panel,
+            rad,
+            (rad - 1.0).max(0.0),
+            rad,
+            dlg_top,
+            dlg_bot,
+            t.line_strong,
+            Some(over(t.line_strong, grad(1.0))),
+            Some(over(t.line_strong, grad(0.0))),
             t.inset_highlight(),
         );
 
@@ -4796,12 +4856,18 @@ impl Ui {
         };
         let t = self.theme;
         c.drop_shadow(card, 0.0, 24.0, 50.0, -24.0, rgba(0, 0, 0, 0.95));
-        let sr = snapped(card, c.scale);
         let (banner_top, banner_bottom) = t.toast_banner();
-        c.fill_rr_vgrad(sr, 14.0, banner_top, banner_bottom);
-        c.fill_ring_rr(sr, 14.0, sr.inset(1.0), 13.0, t.line_strong);
-        c.fill(
-            R::new(sr.x + 14.0, sr.y + 1.0, sr.w - 28.0, 1.0),
+        gradient_panel(
+            c,
+            card,
+            14.0,
+            13.0,
+            14.0,
+            banner_top,
+            banner_bottom,
+            t.line_strong,
+            None,
+            None,
             if t.dark {
                 rgba(255, 255, 255, 0.08)
             } else {
@@ -4922,13 +4988,19 @@ impl Ui {
 
         // `.toast-card`: shadow, gradient, hairline, inset top highlight.
         c.drop_shadow(card, 0.0, 24.0, 50.0, -22.0, rgba(0, 0, 0, 0.9));
-        let sr = snapped(card, c.scale);
         let rad = snap(16.0, c.scale);
         let (toast_top, toast_bottom) = t.toast_grad();
-        c.fill_rr_vgrad(sr, rad, toast_top, toast_bottom);
-        c.fill_ring_rr(sr, rad, sr.inset(1.0), (rad - 1.0).max(0.0), t.line_strong);
-        c.fill(
-            R::new(sr.x + 16.0, sr.y + 1.0, sr.w - 32.0, 1.0),
+        gradient_panel(
+            c,
+            card,
+            rad,
+            (rad - 1.0).max(0.0),
+            16.0,
+            toast_top,
+            toast_bottom,
+            t.line_strong,
+            None,
+            None,
             if t.dark {
                 rgba(255, 255, 255, 0.07)
             } else {
@@ -5004,34 +5076,28 @@ impl Ui {
                 (t.primary_top(), t.primary_bottom())
             };
             let (blur, glow) = if hovered { (30.0, 0.9) } else { (26.0, 0.85) };
-            c.drop_shadow(
-                r,
-                0.0,
-                if hovered { 14.0 } else { 12.0 },
-                blur,
-                -16.0,
-                rgba(47, 124, 246, glow),
-            );
-            let sr = snapped(r, c.scale);
             let rad = snap(10.0, c.scale);
-            c.fill_rr_vgrad(sr, rad, top, bottom);
-            c.fill_ring_rr(
-                sr,
+            button_chrome_primary(
+                c,
+                r,
                 rad,
-                sr.inset(1.0),
                 (rad - 1.0).max(0.0),
+                10.0,
+                top,
+                bottom,
                 if hovered {
                     rgba(150, 195, 255, 0.7)
                 } else {
                     t.primary_border()
                 },
-            );
-            c.fill(
-                R::new(sr.x + 10.0, sr.y + 1.0, sr.w - 20.0, 1.0),
                 rgba(255, 255, 255, if hovered { 0.26 } else { 0.2 }),
+                if hovered { 14.0 } else { 12.0 },
+                blur,
+                -16.0,
+                rgba(47, 124, 246, glow),
             );
         } else {
-            boxed(
+            button_chrome_plain(
                 c,
                 r,
                 10.0,

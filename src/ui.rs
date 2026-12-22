@@ -126,12 +126,13 @@ pub enum Mini {
     Tomorrow,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Action {
     Brand,
     Dashboard,
     Settings,
-    Search,
+    /// Click x in the search field, for caret placement.
+    Search(f32),
     Test,
     New,
     Tab(Tab),
@@ -166,7 +167,8 @@ pub enum Action {
     DlgDay(u8),
     DlgSound,
     DlgSnooze,
-    DlgField(usize),
+    /// Dialog field index plus click point, for caret placement.
+    DlgField(usize, f32, f32),
     DlgNext,
     DlgMenu(u8),
     DlgCalendar,
@@ -178,7 +180,8 @@ pub enum Action {
     DlgCalClose,
 
     // Settings form
-    SetField(usize),
+    /// Settings field index plus click x, for caret placement.
+    SetField(usize, f32),
     SetSave,
     SetTest,
     SetAutostart,
@@ -193,7 +196,7 @@ impl Action {
     pub fn is_text_input(&self) -> bool {
         matches!(
             self,
-            Action::Search | Action::DlgField(_) | Action::SetField(_)
+            Action::Search(_) | Action::DlgField(..) | Action::SetField(..)
         )
     }
 }
@@ -853,7 +856,7 @@ impl Layout {
                     if i == 2 && x >= r.right() - 36.0 {
                         return Some(Action::DlgCalendar);
                     }
-                    return Some(Action::DlgField(i));
+                    return Some(Action::DlgField(i, x, y));
                 }
             }
             if d.next.is_some_and(|r| r.contains(x, y)) {
@@ -887,7 +890,7 @@ impl Layout {
         if let Some(s) = &self.settings {
             for (i, r) in s.field.iter().enumerate() {
                 if r.contains(x, y) {
-                    return Some(Action::SetField(i));
+                    return Some(Action::SetField(i, x));
                 }
             }
             if s.test.contains(x, y) {
@@ -911,7 +914,7 @@ impl Layout {
             return Some(a);
         }
         if self.search.contains(x, y) {
-            return Some(Action::Search);
+            return Some(Action::Search(x));
         }
         if self.btn_test.contains(x, y) {
             return Some(Action::Test);
@@ -1505,6 +1508,204 @@ impl Ui {
     /// solid while you type — the same behavior as VS Code.
     pub fn poke_caret(&mut self) {
         self.caret_epoch = std::time::Instant::now();
+    }
+
+    /// Caret char index nearest to `target_w` of prefix width.
+    fn caret_at_width(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        scale: f32,
+        target_w: f32,
+    ) -> usize {
+        let chars: Vec<char> = text.chars().collect();
+        let n = chars.len();
+        let mut lo = 0usize;
+        let mut hi = n;
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let cand: String = chars[..mid].iter().collect();
+            if self.text.measure(&cand, style, scale).width <= target_w {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if lo >= n {
+            return n;
+        }
+        let w_lo = {
+            let cand: String = chars[..lo].iter().collect();
+            self.text.measure(&cand, style, scale).width
+        };
+        let w_hi = {
+            let cand: String = chars[..lo + 1].iter().collect();
+            self.text.measure(&cand, style, scale).width
+        };
+        if (w_hi - target_w).abs() < (target_w - w_lo).abs() {
+            lo + 1
+        } else {
+            lo
+        }
+    }
+
+    /// Click mapping for a single-line `field()`: the paint-time hscroll
+    /// offset (derived from the current caret) is added back so clicks in a
+    /// scrolled field land on the glyph under the pointer.
+    #[allow(clippy::too_many_arguments)]
+    fn click_caret_single(
+        &mut self,
+        text: &str,
+        caret: usize,
+        inner_x: f32,
+        inner_w: f32,
+        style: &TextStyle,
+        click_x: f32,
+        scale: f32,
+    ) -> usize {
+        let (_, _, caret_rel) = self.hscroll_window(text, Some(caret), style, scale, inner_w);
+        let prefix: String = text.chars().take(caret).collect();
+        let prefix_w = self.text.measure(&prefix, style, scale).width;
+        let offset = (prefix_w - caret_rel).max(0.0);
+        let target = (click_x - inner_x).max(0.0) + offset;
+        self.caret_at_width(text, style, scale, target)
+    }
+
+    /// Largest char prefix whose wrapped height fits `limit_h`.
+    fn prefix_fitting_height(
+        &mut self,
+        chars: &[char],
+        style: &TextStyle,
+        scale: f32,
+        limit_h: f32,
+    ) -> usize {
+        let mut lo = 0usize;
+        let mut hi = chars.len();
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let cand: String = chars[..mid].iter().collect();
+            if self.text.measure(&cand, style, scale).height <= limit_h {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        lo
+    }
+
+    /// Click mapping for the description `textarea()`: invert the same
+    /// wrapped-prefix segmentation the caret painter uses.
+    fn textarea_caret_at(&mut self, text: &str, r: R, x: f32, y: f32, scale: f32) -> usize {
+        let chars: Vec<char> = text.chars().collect();
+        if chars.is_empty() {
+            return 0;
+        }
+        let style = sans_control(14.0, Weight::NORMAL, self.theme.faint)
+            .line_height(1.5)
+            .wrap(true)
+            .max_width(r.w - 26.0);
+        let lh = 21.0;
+        let total = (self.text.measure(text, &style, scale).height / lh).round() as usize;
+        let total = total.max(1);
+        let row = (((y - (r.y + 12.0)) / lh).floor().max(0.0) as usize).min(total - 1);
+        let mut start = self.prefix_fitting_height(&chars, &style, scale, row as f32 * lh + 0.5);
+        if start < chars.len() && chars[start] == '\n' {
+            start += 1;
+        }
+        let end = self.prefix_fitting_height(&chars, &style, scale, (row + 1) as f32 * lh + 0.5);
+        let seg: String = chars[start..end].iter().collect();
+        let mut plain = style;
+        plain.wrap = false;
+        plain.max_width = None;
+        start + self.caret_at_width(&seg, &plain, scale, (x - (r.x + 12.0)).max(0.0))
+    }
+
+    /// Focuses the search field and places its caret at click `x`.
+    pub fn focus_search_at(&mut self, l: &Layout, x: f32, scale: f32) {
+        self.search_focus = true;
+        let style = sans_control(13.5, Weight::NORMAL, self.theme.ink);
+        let inner_x = l.search.x + 13.0 + 16.0 + 8.0;
+        let inner_w = (l.search.right() - 13.0 - inner_x).max(0.0);
+        let (text, caret) = (self.search.text.clone(), self.search.caret);
+        self.search.caret =
+            self.click_caret_single(&text, caret, inner_x, inner_w, &style, x, scale);
+    }
+
+    /// Focuses settings field `i` and places its caret at click `x`.
+    pub fn focus_settings_field(&mut self, l: &Layout, i: usize, x: f32, scale: f32) {
+        let Some(s) = &l.settings else { return };
+        let Some(&r) = s.field.get(i) else { return };
+        let (text, caret) = match i {
+            0 => (
+                self.settings_form.snooze.text.clone(),
+                self.settings_form.snooze.caret,
+            ),
+            1 => (
+                self.settings_form.time.text.clone(),
+                self.settings_form.time.caret,
+            ),
+            2 => (
+                self.settings_form.poll.text.clone(),
+                self.settings_form.poll.caret,
+            ),
+            _ => return,
+        };
+        let style = sans_control(14.0, Weight::NORMAL, self.theme.ink).line_height(1.5);
+        let idx = self.click_caret_single(
+            &text,
+            caret,
+            r.x + 13.0,
+            (r.w - 26.0).max(0.0),
+            &style,
+            x,
+            scale,
+        );
+        self.settings_form.focus = Some(i);
+        match i {
+            0 => self.settings_form.snooze.caret = idx,
+            1 => self.settings_form.time.caret = idx,
+            _ => self.settings_form.poll.caret = idx,
+        }
+    }
+
+    /// Focuses dialog field `i` and places its caret at the click point
+    /// (`i == 1` is the wrapping textarea, which also uses `y`).
+    pub fn focus_dialog_field(&mut self, l: &Layout, i: usize, x: f32, y: f32, scale: f32) {
+        let Some(dl) = &l.dialog else { return };
+        let Some(&r) = dl.field.get(i) else { return };
+        let Some(d0) = &self.dialog else { return };
+        let (text, caret) = match i {
+            0 => (d0.title.text.clone(), d0.title.caret),
+            1 => (d0.desc.text.clone(), d0.desc.caret),
+            2 => (d0.date.text.clone(), d0.date.caret),
+            3 => (d0.tags.text.clone(), d0.tags.caret),
+            _ => return,
+        };
+        let idx = if i == 1 {
+            self.textarea_caret_at(&text, r, x, y, scale)
+        } else {
+            let style = sans_control(14.0, Weight::NORMAL, self.theme.faint).line_height(1.5);
+            self.click_caret_single(
+                &text,
+                caret,
+                r.x + 13.0,
+                (r.w - 26.0).max(0.0),
+                &style,
+                x,
+                scale,
+            )
+        };
+        if let Some(d) = self.dialog.as_mut() {
+            d.focus = Some(i);
+            d.menu = None;
+            d.cal_open = false;
+            match i {
+                0 => d.title.caret = idx,
+                1 => d.desc.caret = idx,
+                2 => d.date.caret = idx,
+                _ => d.tags.caret = idx,
+            }
+        }
     }
 
     pub fn caret_needs_paint(&self) -> bool {
@@ -3133,7 +3334,7 @@ impl Ui {
         }
 
         let t = self.theme;
-        let search_hot = self.hover == Some(Action::Search);
+        let search_hot = matches!(self.hover, Some(Action::Search(_)));
         if self.search_focus {
             let outer = R::new(
                 l.search.x - 3.0,

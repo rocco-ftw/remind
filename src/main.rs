@@ -978,8 +978,12 @@ impl App {
             A::Fold => self.ui.compact = !self.ui.compact,
             A::ClearTag => self.ui.tag = None,
             A::Test => self.test_notification(),
-            A::Search => {
-                self.ui.search_focus = true;
+            A::Search(x) => {
+                if let Some(l) = &self.layout {
+                    self.ui.focus_search_at(l, x, self.scale);
+                } else {
+                    self.ui.search_focus = true;
+                }
                 self.ui.poke_caret();
             }
             A::New => self.new_reminder(),
@@ -1143,11 +1147,9 @@ impl App {
                     d.cal_open = false;
                 }
             }
-            A::DlgField(i) => {
-                if let Some(d) = self.ui.dialog.as_mut() {
-                    d.focus = Some(i);
-                    d.menu = None;
-                    d.cal_open = false;
+            A::DlgField(i, x, y) => {
+                if let Some(l) = &self.layout {
+                    self.ui.focus_dialog_field(l, i, x, y, self.scale);
                 }
                 self.ui.poke_caret();
             }
@@ -1225,8 +1227,10 @@ impl App {
             }
 
             // ----------------------------------------------------- settings
-            A::SetField(i) => {
-                self.ui.settings_form.focus = Some(i);
+            A::SetField(i, x) => {
+                if let Some(l) = &self.layout {
+                    self.ui.focus_settings_field(l, i, x, self.scale);
+                }
                 self.ui.settings_form.saved = false;
                 self.ui.poke_caret();
             }

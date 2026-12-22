@@ -65,8 +65,6 @@ Run from the repository root:
 cargo build --release
 ```
 
-The binary is written to `target\release\remind-native.exe`.
-
 ## Usage
 
 ```powershell
@@ -80,13 +78,6 @@ Start hidden in the notification area instead of showing the window:
 ```
 
 Windows uses `--minimized` for the login item when launch-at-login is enabled.
-
-**Options**
-
-| Option | Description |
-| --- | --- |
-| `--minimized` | Start hidden in the tray; left-click the tray icon or choose Show Remind to open the window. |
-| *(none)* | Launch normally with the dashboard visible. |
 
 **Typical workflow**
 
@@ -197,13 +188,6 @@ cargo test
 
 If Cargo cannot find the MSVC linker in your shell, run the command from a
 Visual Studio developer prompt so the MSVC environment is loaded.
-
-## Contributing
-
-Issues and pull requests are welcome in the
-[GitHub repository](https://github.com/rocco-ftw/remind). Keep the app native
-(no WebView or bundled web UI), keep UI state changes consistent with the
-existing modules, and run `cargo test` before opening a pull request.
 
 ## License
 

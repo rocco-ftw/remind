@@ -65,6 +65,9 @@ struct App {
     mods: ModifiersState,
     last_poll: Instant,
     last_tick: Instant,
+    /// Last tick attempt, successful or not; spaces retries after a failure.
+    last_tick_attempt: Instant,
+    tick_failed: bool,
     /// When the last wheel notch landed / animation frame ran; paces the
     /// smooth-scroll easing in `about_to_wait`.
     last_scroll_anim: Instant,
@@ -78,6 +81,10 @@ struct App {
     frames: FrameStats,
     toasts: Vec<ToastWin>,
     toast_queue: Arc<Mutex<Vec<Reminder>>>,
+    /// Whether the busy-slots warning already fired for this busy episode.
+    toast_busy_logged: bool,
+    /// Next tray-reinstall retry after a failed `TaskbarCreated` re-add.
+    tray_retry_at: Option<Instant>,
 }
 
 /// One live popup notification window.
@@ -213,6 +220,8 @@ impl App {
             mods: ModifiersState::empty(),
             last_poll: Instant::now(),
             last_tick: Instant::now(),
+            last_tick_attempt: Instant::now(),
+            tick_failed: false,
             last_scroll_anim: Instant::now(),
             store,
             scale: 1.0,
@@ -224,6 +233,8 @@ impl App {
             frames: FrameStats::default(),
             toasts: Vec::new(),
             toast_queue,
+            toast_busy_logged: false,
+            tray_retry_at: None,
         }
     }
 
@@ -266,27 +277,123 @@ impl App {
         }
     }
 
+    /// How many toast slots fit in the primary work area at the current
+    /// scale; slots beyond this would stack on top of each other once `y`
+    /// is clamped to the work-area top.
+    fn toast_fit_slots(event_loop: &ActiveEventLoop) -> usize {
+        let scale = event_loop
+            .primary_monitor()
+            .map(|m| m.scale_factor())
+            .unwrap_or(1.0) as f32;
+        let h = (toast::TOAST_H * scale).round().max(1.0) as i32;
+        let gap = (8.0 * scale).round() as i32;
+        let (_, top, _, bottom) = toast::work_area();
+        ((bottom - top + gap) / (h + gap)).clamp(1, toast::TOAST_SLOTS as i32) as usize
+    }
+
     /// Moves queued firings onto the UI thread and opens their popups.
     /// Reminders that could not be placed (all slots busy) go back to the
     /// front of the queue, ahead of anything that arrived while draining, so
     /// they retry next cycle instead of being lost: the daemon tick has
     /// already marked them fired.
     fn drain_toasts(&mut self, event_loop: &ActiveEventLoop) {
+        // Empty queue: nothing to do (and any busy episode is over).
+        let queue_empty = crate::util::lock_or_recover(&self.toast_queue).is_empty();
+        if queue_empty {
+            self.toast_busy_logged = false;
+            return;
+        }
+        // No slot free or usable: leave the queue untouched instead of
+        // taking and requeueing it on every wakeup, and warn at most once
+        // per busy episode.
+        let used_slots = (0..toast::TOAST_SLOTS)
+            .filter(|i| self.toasts.iter().any(|t| t.slot == *i))
+            .count();
+        let lowest_free =
+            (0..toast::TOAST_SLOTS).find(|i| !self.toasts.iter().any(|t| t.slot == *i));
+        let fit = Self::toast_fit_slots(event_loop);
+        if used_slots == toast::TOAST_SLOTS || lowest_free.is_some_and(|s| s >= fit) {
+            if !self.toast_busy_logged {
+                log::warn!("all toast slots are busy");
+                self.toast_busy_logged = true;
+            }
+            return;
+        }
+
         let pending: Vec<Reminder> = {
             let mut q = crate::util::lock_or_recover(&self.toast_queue);
             std::mem::take(&mut *q)
         };
-        let mut unplaced: Vec<Reminder> = Vec::new();
+        if pending.is_empty() {
+            self.toast_busy_logged = false;
+            return;
+        }
+
+        // One id-set read per batch: drop queued snapshots whose reminder
+        // no longer exists (deleted/snoozed away before its popup opened).
+        // A failed read skips validation rather than dropping everything.
+        // `id == 0` is the adhoc test notification and is always kept.
+        let valid_ids: Option<std::collections::HashSet<u64>> =
+            self.store.as_ref().and_then(|store| {
+                store
+                    .read(|db| {
+                        Ok(db
+                            .reminders
+                            .iter()
+                            .map(|r| r.id)
+                            .collect::<std::collections::HashSet<u64>>())
+                    })
+                    .ok()
+            });
+        // Coalesce by id, keeping the latest snapshot per id.
+        let mut pending_coalesced: Vec<Reminder> = Vec::new();
         for r in pending {
-            if !self.open_toast(event_loop, r.clone()) {
-                unplaced.push(r);
+            if r.id != 0 {
+                if let Some(ids) = &valid_ids {
+                    if !ids.contains(&r.id) {
+                        continue;
+                    }
+                }
+            }
+            if let Some(existing) = pending_coalesced.iter_mut().find(|x| x.id == r.id) {
+                *existing = r;
+            } else {
+                pending_coalesced.push(r);
             }
         }
-        if !unplaced.is_empty() {
+
+        // Place while slots stay usable. Only the candidate being placed is
+        // cloned (for `open_toast`'s by-value argument); the unplaced
+        // remainder is moved back to the front of the queue untouched.
+        let mut idx = 0;
+        while idx < pending_coalesced.len() {
+            let Some(slot) =
+                (0..toast::TOAST_SLOTS).find(|i| !self.toasts.iter().any(|t| t.slot == *i))
+            else {
+                break;
+            };
+            if slot >= fit {
+                break;
+            }
+            let candidate = pending_coalesced[idx].clone();
+            if self.open_toast(event_loop, candidate) {
+                self.toast_busy_logged = false;
+                idx += 1;
+            } else {
+                break;
+            }
+        }
+        if idx < pending_coalesced.len() {
+            let unplaced: Vec<Reminder> = pending_coalesced.into_iter().skip(idx).collect();
             let mut q = crate::util::lock_or_recover(&self.toast_queue);
             let mut restored = unplaced;
             restored.append(&mut *q);
             *q = restored;
+        } else {
+            let queue_empty = crate::util::lock_or_recover(&self.toast_queue).is_empty();
+            if queue_empty {
+                self.toast_busy_logged = false;
+            }
         }
     }
 
@@ -312,6 +419,12 @@ impl App {
             log::warn!("all toast slots are busy");
             return false;
         };
+        // On a short work area the `y.max(top)` clamp below would stack
+        // slots beyond `fit` identically; treat those as busy so the
+        // caller requeues instead of overlapping popups.
+        if slot >= Self::toast_fit_slots(event_loop) {
+            return false;
+        }
         let scale = event_loop
             .primary_monitor()
             .map(|m| m.scale_factor())
@@ -498,11 +611,9 @@ impl App {
         let now = Local::now();
         let result = match &self.store {
             Some(store) => store.modify(move |db| {
-                let idx = db
-                    .reminders
-                    .iter()
-                    .position(|x| x.id == id)
-                    .ok_or_else(|| anyhow!("reminder {id} no longer exists"))?;
+                let Some(idx) = db.reminders.iter().position(|x| x.id == id) else {
+                    return Ok(false);
+                };
                 let repeating = {
                     let current = &db.reminders[idx];
                     current.repeat_secs.is_some() || !current.repeat_days.is_empty()
@@ -525,7 +636,7 @@ impl App {
                     let until = now + ChronoDuration::seconds(x.snooze_secs);
                     x.apply_snooze(until);
                 }
-                Ok(())
+                Ok(true)
             }),
             None => {
                 self.ui.notify("no reminder store available");
@@ -534,9 +645,16 @@ impl App {
             }
         };
         match result {
-            Ok(()) => {
+            Ok(true) => {
                 self.reload();
                 self.begin_toast_close(i);
+            }
+            // Row gone: not retryable, so close the toast instead of
+            // leaving it waiting on the hidden main window's notice.
+            Ok(false) => {
+                self.ui.notify(format!("reminder {id} no longer exists"));
+                self.begin_toast_close(i);
+                self.redraw();
             }
             Err(e) => {
                 self.ui.notify(format!("{e:#}"));
@@ -1420,8 +1538,16 @@ impl ApplicationHandler for App {
             event_loop.exit();
             return;
         }
-        if tray::take_readd() {
-            tray::reinstall();
+        // A fresh TaskbarCreated request attempts immediately; a failed
+        // attempt retries every 2s until the shell accepts the icon again.
+        let tray_retry_due = tray::take_readd() || self.tray_retry_at.is_some_and(|t| start >= t);
+        if tray_retry_due {
+            if tray::reinstall() {
+                self.tray_retry_at = None;
+            } else {
+                log::warn!("tray reinstall failed; will retry");
+                self.tray_retry_at = Some(start + Duration::from_secs(2));
+            }
         }
 
         if self.last_poll.elapsed() >= POLL {
@@ -1479,23 +1605,35 @@ impl ApplicationHandler for App {
         }
 
         let poll = Duration::from_secs(self.cfg.poll_secs.max(1));
-        if self.last_tick.elapsed() >= poll {
+        // Normal gate: poll elapsed since the last successful tick. After a
+        // failure `last_tick` stays behind (so no reminder is skipped), so
+        // the normal gate would stay open on every wakeup; retries instead
+        // use the attempt gate, spacing them by `poll` as well.
+        let tick_due = !self.tick_failed && self.last_tick.elapsed() >= poll;
+        let tick_retry_due = self.tick_failed && self.last_tick_attempt.elapsed() >= poll;
+        if tick_due || tick_retry_due {
+            self.last_tick_attempt = start;
             let now = Local::now();
             if let Some(store) = &self.store {
                 match crate::daemon::tick(store, &*self.notifier, now) {
                     Ok(n) => {
                         self.last_tick = start;
+                        self.tick_failed = false;
                         if n > 0 {
                             self.reload();
                             dirty = true;
                         }
                     }
-                    // Leave last_tick alone so the next cycle retries
+                    // Leave last_tick alone so the next spaced cycle retries
                     // instead of losing this tick's reminders.
-                    Err(e) => log::warn!("tick failed: {e:#}"),
+                    Err(e) => {
+                        self.tick_failed = true;
+                        log::warn!("tick failed: {e:#}")
+                    }
                 }
             } else {
                 self.last_tick = start;
+                self.tick_failed = false;
             }
         }
 
@@ -1505,8 +1643,10 @@ impl ApplicationHandler for App {
         if self.cfg.notification_timeout_secs > 0 {
             let timeout = Duration::from_secs(self.cfg.notification_timeout_secs as u64);
             for i in 0..self.toasts.len() {
-                let expired =
-                    self.toasts[i].closing.is_none() && self.toasts[i].created.elapsed() >= timeout;
+                // Hovering a popup defers its auto-dismiss until unhovered.
+                let expired = self.toasts[i].closing.is_none()
+                    && self.toasts[i].hover.is_none()
+                    && self.toasts[i].created.elapsed() >= timeout;
                 if expired {
                     self.begin_toast_close(i);
                 }

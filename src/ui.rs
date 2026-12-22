@@ -1605,19 +1605,55 @@ impl Ui {
             .wrap(true)
             .max_width(r.w - 26.0);
         let lh = 21.0;
-        let total = (self.text.measure(text, &style, scale).height / lh).round() as usize;
-        let total = total.max(1);
-        let row = (((y - (r.y + 12.0)) / lh).floor().max(0.0) as usize).min(total - 1);
-        let mut start = self.prefix_fitting_height(&chars, &style, scale, row as f32 * lh + 0.5);
-        if start < chars.len() && chars[start] == '\n' {
-            start += 1;
+        // Split into explicit segments on '\n' (segment text excludes it).
+        // Measuring the whole text cannot be used for the row count:
+        // cosmic-text drops a trailing empty paragraph, so
+        // measure("ab\n").height == measure("ab").height. An empty segment
+        // still occupies one row (measure("") is 14 * 1.5 = 21 via
+        // TextSystem::empty_metrics).
+        let mut segments: Vec<(usize, usize)> = Vec::new();
+        let mut seg_start = 0usize;
+        for (i, &ch) in chars.iter().enumerate() {
+            if ch == '\n' {
+                segments.push((seg_start, i));
+                seg_start = i + 1;
+            }
         }
-        let end = self.prefix_fitting_height(&chars, &style, scale, (row + 1) as f32 * lh + 0.5);
-        let seg: String = chars[start..end].iter().collect();
+        segments.push((seg_start, chars.len()));
+        // Visual row -> (seg_start, seg_end_exclusive_without_newline,
+        // row_within_segment).
+        let mut rows: Vec<(usize, usize, usize)> = Vec::new();
+        for &(start, end) in &segments {
+            let seg_text: String = chars[start..end].iter().collect();
+            let seg_rows = if seg_text.is_empty() {
+                1
+            } else {
+                ((self.text.measure(&seg_text, &style, scale).height / lh).round() as usize).max(1)
+            };
+            for row_within in 0..seg_rows {
+                rows.push((start, end, row_within));
+            }
+        }
+        let total = rows.len().max(1);
+        let row = (((y - (r.y + 12.0)) / lh).floor().max(0.0) as usize).min(total - 1);
+        let (seg_start, seg_end, row_within) = rows[row];
         let mut plain = style;
         plain.wrap = false;
         plain.max_width = None;
-        start + self.caret_at_width(&seg, &plain, scale, (x - (r.x + 12.0)).max(0.0))
+        let target = (x - (r.x + 12.0)).max(0.0);
+        if row_within == 0 {
+            let seg: String = chars[seg_start..seg_end].iter().collect();
+            seg_start + self.caret_at_width(&seg, &plain, scale, target)
+        } else {
+            // Soft-wrapped continuation: mirror the caret painter — the
+            // largest prefix of the segment still fitting in
+            // `row_within` lines starts this visual row.
+            let seg_chars = &chars[seg_start..seg_end];
+            let sub_start =
+                self.prefix_fitting_height(seg_chars, &style, scale, row_within as f32 * lh + 0.5);
+            let remainder: String = seg_chars[sub_start..].iter().collect();
+            seg_start + sub_start + self.caret_at_width(&remainder, &plain, scale, target)
+        }
     }
 
     /// Focuses the search field and places its caret at click `x`.
@@ -4013,7 +4049,7 @@ impl Ui {
         if let Some(nr) = card.nums {
             let nr = snapped(nr, scale);
             let nrad = snap(12.0, scale);
-            c.fill_rr(nr, nrad, t.line);
+            c.fill_rr(nr, nrad, t.wash(0.05));
             if let Some(mask) = c.rr_mask(nr.inset(1.0), (nrad - 1.0).max(0.0)) {
                 for cell in &card.cells {
                     c.fill_rr_masked(*cell, 0.0, t.wash(0.018), &mask);
@@ -5344,7 +5380,11 @@ impl Ui {
         let outer = snapped(r, s);
         let inner = R::new(outer.x + 3.0, outer.y + 3.0, outer.w - 6.0, outer.h - 6.0);
         c.fill_rr(inner, 3.0, t.wash(0.12));
-        c.fill_ring_rr(outer, 6.0, inner, 3.0, t.bg);
+        // The opaque `t.bg` ring matches the canvas only in dark mode; in
+        // light mode it shows as a mismatched halo on the dialog panel.
+        if t.dark {
+            c.fill_ring_rr(outer, 6.0, inner, 3.0, t.bg);
+        }
     }
 
     fn draw_scrollbar(&mut self, c: &mut Canvas, l: &Layout) {

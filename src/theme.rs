@@ -131,9 +131,9 @@ impl Theme {
             brand_hi: rgb(0x0ea5e9),
             brand_bg: rgba(37, 99, 235, 0.1),
             brand_line: rgba(37, 99, 235, 0.28),
-            blue: rgb(0x2b5fd9),
+            blue: rgb(0x1e40af),
             green: rgb(0x157a4d),
-            red: rgb(0xc62828),
+            red: rgb(0x991b1b),
             amber: rgb(0x8a5d00),
             blue_bg: rgba(37, 99, 235, 0.09),
             green_bg: rgba(21, 122, 77, 0.09),
@@ -180,7 +180,7 @@ impl Theme {
     pub fn card_select(&self) -> (Color, Color) {
         self.duo(
             (rgb(0x16161a), rgb(0x0a0a0c)),
-            (rgb(0xffffff), rgb(0xe2e3e3)),
+            (rgb(0xf1f1f3), rgb(0xe2e3e3)),
         )
     }
 

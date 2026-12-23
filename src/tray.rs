@@ -13,7 +13,11 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
-use crate::util::{Point, SetWindowLongPtrW};
+use crate::util::{
+    AppendMenuW, CallWindowProcW, CreatePopupMenu, DefWindowProcW, DestroyMenu, GetCursorPos,
+    LoadIconW, Point, PostMessageW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow,
+    SetWindowLongPtrW, TrackPopupMenu,
+};
 
 const WM_CLOSE: u32 = 0x0010;
 const WM_NULL: u32 = 0x0000;
@@ -94,30 +98,6 @@ impl Default for NotifyIconDataW {
 #[link(name = "shell32")]
 extern "system" {
     fn Shell_NotifyIconW(msg: u32, data: *mut NotifyIconDataW) -> i32;
-}
-
-#[link(name = "user32")]
-extern "system" {
-    fn CallWindowProcW(prev: isize, hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
-    fn DefWindowProcW(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
-    fn SendMessageW(hwnd: isize, msg: u32, w: usize, l: isize) -> isize;
-    fn PostMessageW(hwnd: isize, msg: u32, w: usize, l: isize) -> i32;
-    fn SetForegroundWindow(hwnd: isize) -> i32;
-    fn CreatePopupMenu() -> isize;
-    fn AppendMenuW(menu: isize, flags: u32, id: usize, item: *const u16) -> i32;
-    fn TrackPopupMenu(
-        menu: isize,
-        flags: u32,
-        x: i32,
-        y: i32,
-        reserved: i32,
-        hwnd: isize,
-        rect: *const c_void,
-    ) -> i32;
-    fn DestroyMenu(menu: isize) -> i32;
-    fn GetCursorPos(p: *mut Point) -> i32;
-    fn LoadIconW(instance: isize, name: *const u16) -> isize;
-    fn RegisterWindowMessageW(name: *const u16) -> u32;
 }
 
 fn wide(s: &str) -> Vec<u16> {

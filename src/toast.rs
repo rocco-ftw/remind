@@ -12,7 +12,10 @@ use tiny_skia::Pixmap;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
-use crate::util::{Point, SetWindowLongPtrW};
+use crate::util::{
+    BlendFunction, GetDC, GetWindowLongPtrW, Point, ReleaseDC, SetWindowLongPtrW, ShowWindow, Size,
+    SystemParametersInfoW, UpdateLayeredWindow,
+};
 
 pub const TOAST_W: f32 = 380.0;
 pub const TOAST_H: f32 = 172.0;
@@ -29,26 +32,11 @@ const AC_SRC_ALPHA: u8 = 0x01;
 
 #[repr(C)]
 #[derive(Default)]
-struct Size {
-    cx: i32,
-    cy: i32,
-}
-
-#[repr(C)]
-#[derive(Default)]
 struct Rect {
     left: i32,
     top: i32,
     right: i32,
     bottom: i32,
-}
-
-#[repr(C)]
-struct BlendFunction {
-    blend_op: u8,
-    blend_flags: u8,
-    source_constant_alpha: u8,
-    alpha_format: u8,
 }
 
 #[repr(C)]
@@ -70,26 +58,6 @@ struct BitmapInfoHeader {
 struct BitmapInfo {
     header: BitmapInfoHeader,
     colors: [u32; 1],
-}
-
-#[link(name = "user32")]
-extern "system" {
-    fn GetDC(hwnd: *mut c_void) -> *mut c_void;
-    fn ReleaseDC(hwnd: *mut c_void, hdc: *mut c_void) -> i32;
-    fn GetWindowLongPtrW(hwnd: *mut c_void, index: i32) -> isize;
-    fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
-    fn UpdateLayeredWindow(
-        hwnd: *mut c_void,
-        dst: *mut c_void,
-        dst_pos: *const Point,
-        size: *const Size,
-        src: *mut c_void,
-        src_pos: *const Point,
-        color_key: u32,
-        blend: *const BlendFunction,
-        flags: u32,
-    ) -> i32;
-    fn SystemParametersInfoW(action: u32, param: u32, data: *mut c_void, win_ini: u32) -> i32;
 }
 
 #[link(name = "gdi32")]

@@ -277,6 +277,12 @@ impl App {
         }
     }
 
+    /// Surfaces an error as a notice and repaints.
+    fn fail(&mut self, e: &anyhow::Error) {
+        self.ui.notify(format!("{e:#}"));
+        self.redraw();
+    }
+
     /// How many toast slots fit in the primary work area at the current
     /// scale; slots beyond this would stack on top of each other once `y`
     /// is clamped to the work-area top.
@@ -657,8 +663,7 @@ impl App {
                 self.redraw();
             }
             Err(e) => {
-                self.ui.notify(format!("{e:#}"));
-                self.redraw();
+                self.fail(&e);
             }
         }
     }
@@ -737,25 +742,30 @@ impl App {
     }
 
     /// Applies a change to the store, then re-reads it so the UI matches disk.
-    fn mutate<F>(&mut self, f: F)
+    /// Returns whether the change was applied and re-read; `false` on error
+    /// or when there is no store.
+    fn mutate<F>(&mut self, f: F) -> bool
     where
         F: FnOnce(&mut crate::model::Db, DateTime<Local>) -> anyhow::Result<()>,
     {
         let now = Local::now();
         let result = match &self.store {
             Some(store) => store.modify(|db| f(db, now)),
-            None => return,
+            None => return false,
         };
-        match result {
+        let applied = match result {
             Ok(()) => {
                 self.reload();
+                true
             }
             Err(e) => {
                 let msg = format!("{e:#}");
                 self.ui.notify(msg);
+                false
             }
-        }
+        };
         self.redraw();
+        applied
     }
 
     fn snooze(&mut self, id: u64, when: &str) {
@@ -803,8 +813,7 @@ impl App {
         let message = match crate::model::validate_message(&d.title.text) {
             Ok(m) => m,
             Err(e) => {
-                self.ui.notify(format!("{e:#}"));
-                self.redraw();
+                self.fail(&e);
                 return;
             }
         };
@@ -822,55 +831,43 @@ impl App {
         let snooze_secs = ui::SNOOZES[d.snooze].0;
         let editing = d.editing;
 
-        let result = match &self.store {
-            Some(store) => store.modify(move |db| {
-                if let Some(id) = editing {
-                    let r = db
-                        .reminders
-                        .iter_mut()
-                        .find(|r| r.id == id)
-                        .ok_or_else(|| anyhow!("no reminder with id {id}"))?;
-                    r.message = message;
-                    r.description = description;
-                    r.due = due;
-                    r.repeat_secs = repeat_secs;
-                    r.repeat_days = repeat_days;
-                    r.tags = tags;
-                    r.sound = sound;
-                    r.snooze_secs = snooze_secs;
-                    if due > now {
-                        r.fired = false;
-                    }
-                } else {
-                    db.add_full(
-                        NewReminder {
-                            message,
-                            description,
-                            due,
-                            repeat_secs,
-                            repeat_days,
-                            tags,
-                            sound,
-                            snooze_secs,
-                        },
-                        now,
-                    )?;
+        if self.mutate(move |db, _| {
+            if let Some(id) = editing {
+                let r = db
+                    .reminders
+                    .iter_mut()
+                    .find(|r| r.id == id)
+                    .ok_or_else(|| anyhow!("no reminder with id {id}"))?;
+                r.message = message;
+                r.description = description;
+                r.due = due;
+                r.repeat_secs = repeat_secs;
+                r.repeat_days = repeat_days;
+                r.tags = tags;
+                r.sound = sound;
+                r.snooze_secs = snooze_secs;
+                if due > now {
+                    r.fired = false;
                 }
-                Ok(())
-            }),
-            None => return,
-        };
-        match result {
-            Ok(()) => {
-                self.reload();
-                self.ui.close_dialog();
+            } else {
+                db.add_full(
+                    NewReminder {
+                        message,
+                        description,
+                        due,
+                        repeat_secs,
+                        repeat_days,
+                        tags,
+                        sound,
+                        snooze_secs,
+                    },
+                    now,
+                )?;
             }
-            Err(e) => {
-                let msg = format!("{e:#}");
-                self.ui.notify(msg);
-            }
+            Ok(())
+        }) {
+            self.ui.close_dialog();
         }
-        self.redraw();
     }
 
     fn step_hour(&mut self, d: i32) {

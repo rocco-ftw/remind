@@ -13,7 +13,7 @@
 use std::collections::HashSet;
 
 use crate::model::Reminder;
-use chrono::{DateTime, Datelike, Local, NaiveDate, TimeZone, Timelike};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveTime, TimeZone, Timelike};
 use cosmic_text::{Family, Weight};
 use tiny_skia::{Color, PathBuilder, Pixmap};
 
@@ -164,6 +164,8 @@ pub enum Action {
     DlgMinDown,
     DlgAmPm,
     DlgRepeat,
+    /// Repeat mode pills: false = weekly days, true = monthly.
+    DlgMode(bool),
     DlgDay(u8),
     DlgSound,
     DlgSnooze,
@@ -427,6 +429,8 @@ pub struct Dialog {
     pub minute: u32,
     pub pm: bool,
     pub repeat: bool,
+    /// Monthly repeat (on the picked date's day-of-month) instead of weekly.
+    pub monthly: bool,
     pub days: [bool; 7],
     pub sound: usize,
     pub snooze: usize,
@@ -468,6 +472,7 @@ impl Dialog {
             minute: at.minute(),
             pm: h24 >= 12,
             repeat: false,
+            monthly: false,
             days: [true; 7],
             sound: 0,
             snooze,
@@ -506,7 +511,8 @@ impl Dialog {
             hour: h24 % 12,
             minute: r.due.minute(),
             pm: h24 >= 12,
-            repeat: !r.repeat_days.is_empty(),
+            repeat: !r.repeat_days.is_empty() || r.repeat_month_day.is_some(),
+            monthly: r.repeat_month_day.is_some(),
             days,
             sound: SOUNDS.iter().position(|(k, _)| *k == r.sound).unwrap_or(0),
             snooze: SNOOZES
@@ -516,7 +522,7 @@ impl Dialog {
             focus: None,
             armed: false,
             armed_at: None,
-            kept: if r.repeat_days.is_empty() {
+            kept: if r.repeat_days.is_empty() && r.repeat_month_day.is_none() {
                 r.repeat_secs
             } else {
                 None
@@ -564,6 +570,16 @@ impl Dialog {
             let n = nd.and_hms_opt(h, m, 0)?;
             Local.from_local_datetime(&n).earliest()?
         };
+        if self.repeat && self.monthly {
+            // Monthly: repeat on the base date's day-of-month, scanning
+            // forward from today (same anchoring as the weekly scan).
+            let dom = base.day();
+            let start = base.date_naive().max(now.date_naive());
+            let start_dt = start.and_hms_opt(0, 0, 0)?;
+            let start_dt = Local.from_local_datetime(&start_dt).earliest()?;
+            let time = NaiveTime::from_hms_opt(h, m, 0)?;
+            return crate::model::next_on_month_day(dom as u8, start_dt, time, now);
+        }
         if self.repeat {
             // Anchor the scan at today when the base date is in the past, so
             // an overdue repeat can still be saved (and resolves forward).
@@ -590,7 +606,7 @@ impl Dialog {
         if self.title.text.trim().is_empty() {
             return Some("Add a title.");
         }
-        if self.repeat && !self.days.iter().any(|d| *d) {
+        if self.repeat && !self.monthly && !self.days.iter().any(|d| *d) {
             return Some("Pick at least one day.");
         }
         let Some(due) = self.first_due(now) else {
@@ -689,6 +705,11 @@ pub struct DialogLayout {
     pub next: Option<R>,
     pub check: R,
     pub repeat_label: R,
+    /// Weekly / Monthly mode pills, shown when Repeat is on.
+    pub mode_weekly: R,
+    pub mode_monthly: R,
+    /// "on day N of each month" line in monthly mode.
+    pub month_note: Option<R>,
     pub days: Vec<R>,
     pub sound: R,
     pub play: R,
@@ -865,6 +886,12 @@ impl Layout {
             if d.check.contains(x, y) || d.repeat_label.contains(x, y) {
                 return Some(Action::DlgRepeat);
             }
+            if d.mode_weekly.contains(x, y) {
+                return Some(Action::DlgMode(false));
+            }
+            if d.mode_monthly.contains(x, y) {
+                return Some(Action::DlgMode(true));
+            }
             for (i, r) in d.days.iter().enumerate() {
                 if r.contains(x, y) {
                     return Some(Action::DlgDay(i as u8));
@@ -1014,7 +1041,7 @@ fn stats_of(all: &[Reminder], now: DateTime<Local>) -> Stats {
                 s.today += 1;
             }
         }
-        if r.repeat_secs.is_some() || !r.repeat_days.is_empty() {
+        if r.is_repeating() {
             s.repeating += 1;
         }
     }
@@ -1126,7 +1153,9 @@ fn repeat_text(secs: i64) -> String {
 }
 
 fn repeat_label(r: &Reminder) -> String {
-    if r.repeat_days.len() == 7 {
+    if let Some(dom) = r.repeat_month_day {
+        format!("monthly on day {dom}")
+    } else if r.repeat_days.len() == 7 {
         "every day".to_string()
     } else if !r.repeat_days.is_empty() {
         r.repeat_days
@@ -2728,12 +2757,30 @@ impl Ui {
         y += check_h + gap;
 
         if d.repeat {
-            let dw = (cw - 6.0 * 6.0) / 7.0;
-            for i in 0..7 {
-                dl.days
-                    .push(R::new(ox + i as f32 * (dw + 6.0), y, dw, 36.0));
+            // Weekly / Monthly mode pills on the same row as the Repeat label.
+            let pill = |s: &mut Self, label: &str| {
+                24.0 + s
+                    .text
+                    .measure(label, &sans_control(12.0, Weight::MEDIUM, t.ink), scale)
+                    .width
+            };
+            let wy = y - check_h - gap;
+            let ww = pill(self, "Weekly");
+            let mw = pill(self, "Monthly");
+            let px0 = ox + 26.0 + rw + 12.0;
+            dl.mode_weekly = R::new(px0, wy + (check_h - 28.0) / 2.0, ww, 28.0);
+            dl.mode_monthly = R::new(px0 + ww + 6.0, wy + (check_h - 28.0) / 2.0, mw, 28.0);
+            if d.monthly {
+                dl.month_note = Some(R::new(ox, y, cw, 36.0));
+                y += 36.0 + gap;
+            } else {
+                let dw = (cw - 6.0 * 6.0) / 7.0;
+                for i in 0..7 {
+                    dl.days
+                        .push(R::new(ox + i as f32 * (dw + 6.0), y, dw, 36.0));
+                }
+                y += 36.0 + gap;
             }
-            y += 36.0 + gap;
         }
 
         // Sound + preview.
@@ -2941,7 +2988,7 @@ impl Ui {
         } else {
             Status::Upcoming
         };
-        let repeating = r.repeat_secs.is_some() || !r.repeat_days.is_empty();
+        let repeating = r.is_repeating();
         let selected = self.selected.contains(&r.id);
 
         let (border, pad) = (1.0, 16.0);
@@ -4920,6 +4967,68 @@ impl Ui {
                     &hint,
                 );
             }
+        }
+
+        if dlg.repeat {
+            for (label, r, on, action) in [
+                (
+                    "Weekly",
+                    dl.mode_weekly,
+                    !dlg.monthly,
+                    Action::DlgMode(false),
+                ),
+                (
+                    "Monthly",
+                    dl.mode_monthly,
+                    dlg.monthly,
+                    Action::DlgMode(true),
+                ),
+            ] {
+                let hovered = self.hover == Some(action);
+                let sr2 = snapped(r, c.scale);
+                c.fill_rr(sr2, 14.0, if on { t.btn_bg } else { t.wash(0.02) });
+                c.fill_ring_rr(
+                    sr2,
+                    14.0,
+                    sr2.inset(1.0),
+                    13.0,
+                    if on {
+                        t.btn_bg
+                    } else if hovered {
+                        t.line_strong
+                    } else {
+                        t.line
+                    },
+                );
+                let color = if on {
+                    t.btn_fg
+                } else if hovered {
+                    t.ink
+                } else {
+                    t.muted
+                };
+                let style = sans_control(12.0, Weight::MEDIUM, color);
+                let m = self.text.measure(label, &style, c.scale);
+                self.text.draw(
+                    c,
+                    r.x + (r.w - m.width) / 2.0,
+                    r.y + (r.h - m.height) / 2.0,
+                    label,
+                    &style,
+                );
+            }
+        }
+        if let Some(r) = dl.month_note {
+            let dom = parse_date(dlg.date.text.trim())
+                .map_or_else(|| Local::now().day().to_string(), |d| d.day().to_string());
+            let note = sans(13.0, Weight::NORMAL, t.muted).line_height(1.5);
+            self.text.draw(
+                c,
+                r.x,
+                r.y + (r.h - 19.5) / 2.0,
+                &format!("on day {dom} of each month"),
+                &note,
+            );
         }
 
         for (i, r) in dl.days.iter().enumerate() {

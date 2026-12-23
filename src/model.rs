@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use anyhow::{anyhow, bail, Result};
-use chrono::{DateTime, Datelike, Duration, Local, NaiveTime, TimeZone};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::timeparse::MAX_SECS;
@@ -36,10 +36,40 @@ pub struct Reminder {
     /// 0 = Sunday .. 6 = Saturday. Non-empty means "repeat on these days".
     #[serde(default)]
     pub repeat_days: Vec<u8>,
+    /// Day of month (1..=31) for a monthly repeat. `Some` is mutually
+    /// exclusive with `repeat_days` and `repeat_secs`.
+    #[serde(default)]
+    pub repeat_month_day: Option<u8>,
     #[serde(default = "default_sound")]
     pub sound: String,
     #[serde(default = "default_snooze")]
     pub snooze_secs: i64,
+}
+
+/// First occurrence strictly after `after` on day-of-month `dom` (1..=31) at
+/// `time`, searching from the date of `start`. Months that lack `dom` (for
+/// example day 31 in February) are skipped — the dialog only offers the
+/// first date's day, and a date the user picked always exists in its month.
+pub fn next_on_month_day(
+    dom: u8,
+    start: DateTime<Local>,
+    time: NaiveTime,
+    after: DateTime<Local>,
+) -> Option<DateTime<Local>> {
+    let first = start.date_naive();
+    let mut year = first.year();
+    let mut month = first.month();
+    for _ in 0..14 {
+        if let Some(date) = NaiveDate::from_ymd_opt(year, month, dom as u32) {
+            if let Some(c) = Local.from_local_datetime(&date.and_time(time)).earliest() {
+                if c > after {
+                    return Some(c);
+                }
+            }
+        }
+        (year, month) = (year + (month == 12) as i32, month % 12 + 1);
+    }
+    None
 }
 
 /// First occurrence strictly after `after`, on one of `days`, at `time`,
@@ -76,6 +106,13 @@ pub fn validate_sound(s: &str) -> Result<()> {
 }
 
 impl Reminder {
+    /// Any repeat mode set (interval, weekdays, or monthly).
+    pub fn is_repeating(&self) -> bool {
+        self.repeat_secs.is_some()
+            || !self.repeat_days.is_empty()
+            || self.repeat_month_day.is_some()
+    }
+
     /// Minimal reminder, used by tests and the "send test" button.
     pub fn adhoc(message: &str, description: &str, due: DateTime<Local>) -> Reminder {
         Reminder {
@@ -89,6 +126,7 @@ impl Reminder {
             snoozed_count: 0,
             description: description.to_string(),
             repeat_days: Vec::new(),
+            repeat_month_day: None,
             sound: default_sound(),
             snooze_secs: default_snooze(),
         }
@@ -104,6 +142,17 @@ impl Reminder {
     /// Mark as handled. One-shot reminders become fired. Repeating reminders
     /// skip to the next slot in the future (no burst of missed intervals).
     pub fn complete(&mut self, now: DateTime<Local>) {
+        if let Some(dom) = self.repeat_month_day {
+            let after = now.max(self.due);
+            match next_on_month_day(dom, after, self.due.time(), after) {
+                Some(n) => {
+                    self.due = n;
+                    self.fired = false;
+                }
+                None => self.fired = true,
+            }
+            return;
+        }
         if !self.repeat_days.is_empty() {
             // Search strictly after the later of now/due so completing
             // early does not re-arm the current occurrence.
@@ -142,6 +191,7 @@ pub struct NewReminder {
     pub due: DateTime<Local>,
     pub repeat_secs: Option<i64>,
     pub repeat_days: Vec<u8>,
+    pub repeat_month_day: Option<u8>,
     pub tags: Vec<String>,
     pub sound: String,
     pub snooze_secs: i64,
@@ -204,6 +254,16 @@ impl Db {
             r.repeat_days.retain(|d| *d <= 6);
             r.repeat_days.sort_unstable();
             r.repeat_days.dedup();
+            if r.repeat_month_day.is_some_and(|d| !(1..=31).contains(&d)) {
+                r.repeat_month_day = None;
+            }
+            // Repeat modes are exclusive; keep the first one set.
+            if r.repeat_month_day.is_some() && !r.repeat_days.is_empty() {
+                r.repeat_days.clear();
+            }
+            if r.repeat_month_day.is_some() && r.repeat_secs.is_some() {
+                r.repeat_secs = None;
+            }
             if let Some(s) = r.repeat_secs {
                 if s <= 0 || s > MAX_SECS {
                     r.repeat_secs = None;
@@ -247,6 +307,12 @@ impl Db {
         if n.repeat_secs.is_some() && !n.repeat_days.is_empty() {
             bail!("repeat_secs and repeat_days cannot both be set");
         }
+        if n.repeat_month_day.is_some() && (!n.repeat_days.is_empty() || n.repeat_secs.is_some()) {
+            bail!("monthly repeat cannot be combined with other repeats");
+        }
+        if n.repeat_month_day.is_some_and(|d| !(1..=31).contains(&d)) {
+            bail!("repeat day of month out of range");
+        }
         if let Some(s) = n.repeat_secs {
             if s <= 0 {
                 bail!("repeat interval must be positive");
@@ -277,6 +343,7 @@ impl Db {
             snoozed_count: 0,
             description: n.description.trim().to_string(),
             repeat_days,
+            repeat_month_day: n.repeat_month_day,
             sound: n.sound,
             snooze_secs: n.snooze_secs,
         });
@@ -300,6 +367,7 @@ impl Db {
                 due,
                 repeat_secs,
                 repeat_days: Vec::new(),
+                repeat_month_day: None,
                 tags,
                 sound: default_sound(),
                 snooze_secs: default_snooze(),
@@ -329,4 +397,45 @@ pub fn normalize_tags(raw: Vec<String>) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{NaiveDate, NaiveTime};
+
+    fn at(y: i32, m: u32, d: u32, hh: u32, mm: u32) -> DateTime<Local> {
+        Local
+            .from_local_datetime(
+                &NaiveDate::from_ymd_opt(y, m, d)
+                    .unwrap()
+                    .and_hms_opt(hh, mm, 0)
+                    .unwrap(),
+            )
+            .earliest()
+            .unwrap()
+    }
+
+    #[test]
+    fn monthly_skips_short_months() {
+        let time = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
+        // Day 31: Jan 31 -> Mar 31 (Feb skipped).
+        let start = at(2026, 1, 31, 9, 0);
+        let next = next_on_month_day(31, start, time, start).unwrap();
+        assert_eq!(next, at(2026, 3, 31, 9, 0));
+        // Day 15 mid-month before the slot: same month.
+        let start = at(2026, 1, 10, 8, 0);
+        let next = next_on_month_day(15, start, time, start).unwrap();
+        assert_eq!(next, at(2026, 1, 15, 9, 0));
+    }
+
+    #[test]
+    fn monthly_early_complete_does_not_rearm() {
+        let mut r = Reminder::adhoc("rent", "", at(2026, 1, 15, 9, 0));
+        r.repeat_month_day = Some(15);
+        // Completed at 08:00 on the due day: next is next month, not today 09:00.
+        r.complete(at(2026, 1, 15, 8, 0));
+        assert_eq!(r.due, at(2026, 2, 15, 9, 0));
+        assert!(!r.fired);
+    }
 }

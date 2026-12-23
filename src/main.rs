@@ -620,10 +620,7 @@ impl App {
                 let Some(idx) = db.reminders.iter().position(|x| x.id == id) else {
                     return Ok(false);
                 };
-                let repeating = {
-                    let current = &db.reminders[idx];
-                    current.repeat_secs.is_some() || !current.repeat_days.is_empty()
-                };
+                let repeating = db.reminders[idx].is_repeating();
                 if repeating {
                     // Fork from the current row, not the toast snapshot.
                     let mut snoozed = db.reminders[idx].clone();
@@ -632,6 +629,7 @@ impl App {
                     snoozed.apply_snooze(until);
                     snoozed.repeat_secs = None;
                     snoozed.repeat_days.clear();
+                    snoozed.repeat_month_day = None;
                     snoozed.created = Some(now);
                     db.reminders.push(snoozed);
                 } else {
@@ -818,12 +816,17 @@ impl App {
             }
         };
         let description = d.desc.text.trim().to_string();
-        let repeat_days = if d.repeat {
+        let repeat_days = if d.repeat && !d.monthly {
             let mut v = d.days_list();
             v.sort_unstable();
             v
         } else {
             Vec::new()
+        };
+        let repeat_month_day = if d.repeat && d.monthly {
+            Some(due.day() as u8)
+        } else {
+            None
         };
         let repeat_secs = if d.repeat { None } else { d.kept };
         let tags = crate::model::normalize_tags(vec![d.tags.text.clone()]);
@@ -843,6 +846,7 @@ impl App {
                 r.due = due;
                 r.repeat_secs = repeat_secs;
                 r.repeat_days = repeat_days;
+                r.repeat_month_day = repeat_month_day;
                 r.tags = tags;
                 r.sound = sound;
                 r.snooze_secs = snooze_secs;
@@ -857,6 +861,7 @@ impl App {
                         due,
                         repeat_secs,
                         repeat_days,
+                        repeat_month_day,
                         tags,
                         sound,
                         snooze_secs,
@@ -1241,6 +1246,11 @@ impl App {
             A::DlgRepeat => {
                 if let Some(d) = self.ui.dialog.as_mut() {
                     d.repeat = !d.repeat;
+                }
+            }
+            A::DlgMode(monthly) => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    d.monthly = monthly;
                 }
             }
             A::DlgDay(i) => {

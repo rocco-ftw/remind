@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash "target\release\remind-native.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  remind-native.exe" | Set-Content -Encoding ascii SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+      - name: Release notes
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $prev = git describe --tags --abbrev=0 "$tag^" 2>$null
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($prev)) { $prev = "" }
+          $notes = @"
+          Highlights
+          See the changes below.
+
+          All changes
+          Fixes
+          "@
+          if ($prev) {
+            $commits = git log --pretty=format:"- %s" "$prev..$tag"
+          } else {
+            $commits = git log --pretty=format:"- %s" $tag
+          }
+          $notes += "`n" + $commits
+          $notes | Set-Content -Encoding utf8 release-notes.md
+          Get-Content release-notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Remind ${{ github.ref_name }}
+          body_path: release-notes.md
+          files: |
+            target/release/remind-native.exe
+            SHA256SUMS.txt

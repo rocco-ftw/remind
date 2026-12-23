@@ -2455,6 +2455,21 @@ impl Ui {
         form_h += 30.0 + legend_h + 4.0 + 20.25 + gap + 36.0; // System
         form_h += form_gap + 4.0 + 36.0; // actions
 
+        // The error block sits between System and Save in placement, so its
+        // height must count toward the scrollable range too — otherwise the
+        // Save button can end up below the reachable scroll area.
+        let error_h = match &self.settings_form.error {
+            Some(err) => {
+                let hh = self
+                    .text
+                    .measure(err, &sans(13.0, Weight::NORMAL, t.muted), scale)
+                    .height;
+                hh.max(19.5) + form_gap
+            }
+            None => 0.0,
+        };
+        form_h += error_h;
+
         let content_h = head_h + form_h + 48.0;
         let gutter = if content_h > view_h + 0.01 { 12.0 } else { 0.0 };
         let client_w = (main_w - gutter).max(0.0);

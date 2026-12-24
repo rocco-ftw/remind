@@ -123,7 +123,7 @@ impl Theme {
             line_strong: rgba(0, 0, 0, 0.32),
             ink: rgb(0x0a0a0a),
             muted: rgb(0x50555a),
-            faint: rgb(0x5f6468),
+            faint: rgb(0x52585d),
             btn_bg: rgb(0x0a0a0a),
             btn_fg: rgb(0xffffff),
             btn_hover: rgb(0x2a2a2a),
@@ -140,7 +140,7 @@ impl Theme {
             red_bg: rgba(198, 40, 40, 0.08),
             amber_bg: rgba(160, 110, 10, 0.1),
             ring: rgba(37, 99, 235, 0.55),
-            focus_soft: rgba(37, 99, 235, 0.12),
+            focus_soft: rgba(37, 99, 235, 0.22),
         }
     }
 

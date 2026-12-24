@@ -3523,7 +3523,7 @@ impl Ui {
         let t = self.theme;
         if primary {
             let (top, bottom) = if hovered {
-                (rgb(0x3f8bff), rgb(0x2461e6))
+                (rgb(0x2f6fe0), rgb(0x1d55d8))
             } else {
                 (t.primary_top(), t.primary_bottom())
             };
@@ -4662,7 +4662,7 @@ impl Ui {
     fn primary_button(&mut self, c: &mut Canvas, r: R, label: &str, hovered: bool) {
         let t = self.theme;
         let (top, bottom) = if hovered {
-            (rgb(0x3f8bff), rgb(0x2461e6))
+            (rgb(0x2f6fe0), rgb(0x1d55d8))
         } else {
             (t.primary_top(), t.primary_bottom())
         };
@@ -5432,7 +5432,7 @@ impl Ui {
         let t = self.theme;
         if primary {
             let (top, bottom) = if hovered {
-                (rgb(0x3f8bff), rgb(0x2461e6))
+                (rgb(0x2f6fe0), rgb(0x1d55d8))
             } else {
                 (t.primary_top(), t.primary_bottom())
             };

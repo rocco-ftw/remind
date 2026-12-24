@@ -50,6 +50,9 @@ static HIDE_REQ: AtomicBool = AtomicBool::new(false);
 static QUIT_REQ: AtomicBool = AtomicBool::new(false);
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static READD_REQ: AtomicBool = AtomicBool::new(false);
+/// Pause requests from the tray menu: 0 = none, else minutes to pause
+/// (negative sentinel -1 = resume now).
+static PAUSE_REQ: AtomicIsize = AtomicIsize::new(0);
 /// Registered `"TaskbarCreated"` broadcast, sent to top-level windows when
 /// Explorer (and with it the tray) restarts.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -207,14 +210,29 @@ pub fn take_readd() -> bool {
     READD_REQ.swap(false, Ordering::SeqCst)
 }
 
+/// Takes the pending pause request: `Some(minutes)` to pause that long,
+/// `Some(-1)` to resume now, `None` when no request is pending.
+pub fn take_pause() -> Option<i32> {
+    match PAUSE_REQ.swap(0, Ordering::SeqCst) {
+        0 => None,
+        v => Some(v as i32),
+    }
+}
+
 unsafe fn popup_menu(hwnd: isize) {
     let show = wide("Show Remind");
+    let pause1 = wide("Pause 1 hour");
+    let pause4 = wide("Pause 4 hours");
+    let resume = wide("Resume reminders");
     let quit = wide("Quit");
     let menu = CreatePopupMenu();
     if menu == 0 {
         return;
     }
     AppendMenuW(menu, MF_STRING, 1, show.as_ptr());
+    AppendMenuW(menu, MF_STRING, 3, pause1.as_ptr());
+    AppendMenuW(menu, MF_STRING, 4, pause4.as_ptr());
+    AppendMenuW(menu, MF_STRING, 5, resume.as_ptr());
     AppendMenuW(menu, MF_STRING, 2, quit.as_ptr());
     let mut p = Point::default();
     GetCursorPos(&mut p);
@@ -234,6 +252,9 @@ unsafe fn popup_menu(hwnd: isize) {
     match cmd {
         1 => SHOW_REQ.store(true, Ordering::SeqCst),
         2 => QUIT_REQ.store(true, Ordering::SeqCst),
+        3 => PAUSE_REQ.store(60, Ordering::SeqCst),
+        4 => PAUSE_REQ.store(240, Ordering::SeqCst),
+        5 => PAUSE_REQ.store(-1, Ordering::SeqCst),
         _ => {}
     }
 }

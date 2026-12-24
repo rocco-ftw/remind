@@ -20,6 +20,11 @@ pub struct Config {
     /// system | light | dark
     pub theme: String,
     pub ui_scale: f32,
+    /// Quiet hours start/end ("HH:MM"). Equal values = off. The window may
+    /// wrap past midnight (e.g. 23:00 -> 07:00). While quiet, due reminders
+    /// hold and fire when the window ends.
+    pub quiet_start: String,
+    pub quiet_end: String,
 }
 
 impl Default for Config {
@@ -32,6 +37,8 @@ impl Default for Config {
             log_level: "warn".into(),
             theme: "system".into(),
             ui_scale: 1.0,
+            quiet_start: "23:00".into(),
+            quiet_end: "23:00".into(),
         }
     }
 }
@@ -134,6 +141,24 @@ impl Config {
                             ),
                         }
                     }
+                    if let Some(v) = t.get("quiet_start") {
+                        match v.as_str() {
+                            Some(s) => c.quiet_start = s.to_string(),
+                            None => log::warn!(
+                                "config key 'quiet_start' has wrong type; using '{}'",
+                                c.quiet_start
+                            ),
+                        }
+                    }
+                    if let Some(v) = t.get("quiet_end") {
+                        match v.as_str() {
+                            Some(s) => c.quiet_end = s.to_string(),
+                            None => log::warn!(
+                                "config key 'quiet_end' has wrong type; using '{}'",
+                                c.quiet_end
+                            ),
+                        }
+                    }
                 }
                 c
             }
@@ -205,6 +230,20 @@ impl Config {
             );
             self.ui_scale = 1.0;
         }
+        if parse_time_of_day(&self.quiet_start).is_err() {
+            log::warn!(
+                "config key 'quiet_start' invalid ('{}'); using \"23:00\"",
+                self.quiet_start
+            );
+            self.quiet_start = "23:00".into();
+        }
+        if parse_time_of_day(&self.quiet_end).is_err() {
+            log::warn!(
+                "config key 'quiet_end' invalid ('{}'); using \"23:00\"",
+                self.quiet_end
+            );
+            self.quiet_end = "23:00".into();
+        }
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -263,6 +302,9 @@ impl Config {
         if !self.ui_scale.is_finite() || !(0.8..=2.0).contains(&self.ui_scale) {
             bail!("config key 'ui_scale' must be between 0.8 and 2.0");
         }
+        parse_time_of_day(&self.quiet_start)
+            .map_err(|e| anyhow!("config key 'quiet_start': {e}"))?;
+        parse_time_of_day(&self.quiet_end).map_err(|e| anyhow!("config key 'quiet_end': {e}"))?;
         Ok(())
     }
 
@@ -270,7 +312,58 @@ impl Config {
         parse_time_of_day(&self.default_time)
     }
 
+    /// Quiet window as (start, end) times. Equal = off.
+    pub fn quiet_window(&self) -> Option<(NaiveTime, NaiveTime)> {
+        let start = parse_time_of_day(&self.quiet_start).ok()?;
+        let end = parse_time_of_day(&self.quiet_end).ok()?;
+        if start == end {
+            None
+        } else {
+            Some((start, end))
+        }
+    }
+
+    /// True when local time `t` falls in the quiet window (wraps midnight).
+    pub fn in_quiet_hours(&self, t: NaiveTime) -> bool {
+        match self.quiet_window() {
+            None => false,
+            Some((s, e)) if s < e => t >= s && t < e,
+            Some((s, e)) => t >= s || t < e,
+        }
+    }
+
     pub fn snooze_duration(&self) -> Duration {
         parse_duration(&self.default_snooze).unwrap_or_else(|_| Duration::minutes(10))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(h: u32, m: u32) -> NaiveTime {
+        NaiveTime::from_hms_opt(h, m, 0).unwrap()
+    }
+
+    #[test]
+    fn quiet_hours_wrap_and_off() {
+        let mut c = Config::default();
+        // Equal start/end = off.
+        assert!(!c.in_quiet_hours(t(23, 0)));
+        // Same-day window.
+        c.quiet_start = "09:00".into();
+        c.quiet_end = "17:00".into();
+        assert!(c.in_quiet_hours(t(9, 0)));
+        assert!(c.in_quiet_hours(t(16, 59)));
+        assert!(!c.in_quiet_hours(t(17, 0)));
+        assert!(!c.in_quiet_hours(t(8, 59)));
+        // Wrapping past midnight.
+        c.quiet_start = "23:00".into();
+        c.quiet_end = "07:00".into();
+        assert!(c.in_quiet_hours(t(23, 30)));
+        assert!(c.in_quiet_hours(t(0, 30)));
+        assert!(c.in_quiet_hours(t(6, 59)));
+        assert!(!c.in_quiet_hours(t(7, 0)));
+        assert!(!c.in_quiet_hours(t(12, 0)));
     }
 }

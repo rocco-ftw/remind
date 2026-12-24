@@ -640,6 +640,8 @@ pub struct SettingsForm {
     pub snooze: Input,
     pub time: Input,
     pub poll: Input,
+    pub quiet_start: Input,
+    pub quiet_end: Input,
     pub focus: Option<usize>,
     pub autostart: bool,
     pub saved: bool,
@@ -765,8 +767,8 @@ pub struct SettingsLayout {
     /// y of the `.top` border-bottom row.
     pub head_line: f32,
     pub legend: [R; 3],
-    pub label: [R; 3],
-    pub field: [R; 3],
+    pub label: [R; 5],
+    pub field: [R; 5],
     pub hint: Option<R>,
     pub test: R,
     pub auto_check: R,
@@ -1713,6 +1715,14 @@ impl Ui {
                 self.settings_form.poll.text.clone(),
                 self.settings_form.poll.caret,
             ),
+            3 => (
+                self.settings_form.quiet_start.text.clone(),
+                self.settings_form.quiet_start.caret,
+            ),
+            4 => (
+                self.settings_form.quiet_end.text.clone(),
+                self.settings_form.quiet_end.caret,
+            ),
             _ => return,
         };
         let style = sans_control(14.0, Weight::NORMAL, self.theme.ink).line_height(1.5);
@@ -1729,7 +1739,9 @@ impl Ui {
         match i {
             0 => self.settings_form.snooze.caret = idx,
             1 => self.settings_form.time.caret = idx,
-            _ => self.settings_form.poll.caret = idx,
+            2 => self.settings_form.poll.caret = idx,
+            3 => self.settings_form.quiet_start.caret = idx,
+            _ => self.settings_form.quiet_end.caret = idx,
         }
     }
 
@@ -1896,11 +1908,11 @@ impl Ui {
                 Key::Escape => f.focus = None,
                 Key::Tab => {
                     f.focus = match (f.focus, shift) {
-                        (None, true) => Some(2),
+                        (None, true) => Some(4),
                         (None, _) => Some(0),
                         (Some(0), true) => None,
                         (Some(i), true) => Some(i - 1),
-                        (Some(2), false) => None,
+                        (Some(4), false) => None,
                         (Some(i), false) => Some(i + 1),
                     };
                 }
@@ -1910,11 +1922,20 @@ impl Ui {
                         let input = match i {
                             0 => &mut f.snooze,
                             1 => &mut f.time,
-                            _ => &mut f.poll,
+                            2 => &mut f.poll,
+                            3 => &mut f.quiet_start,
+                            _ => &mut f.quiet_end,
                         };
                         if i == 2 {
                             if let Key::Char(c) = key {
                                 if !c.is_ascii_digit() {
+                                    return None;
+                                }
+                            }
+                        }
+                        if i == 3 || i == 4 {
+                            if let Key::Char(c) = key {
+                                if !c.is_ascii_digit() && c != ':' {
                                     return None;
                                 }
                             }
@@ -2479,7 +2500,18 @@ impl Ui {
         let mut form_h = 26.0;
         form_h += legend_h + 4.0 + label_h + gap + label_h; // Defaults
         form_h += form_gap;
-        form_h += 30.0 + legend_h + 4.0 + label_h + gap + 18.75 + gap + 36.0; // Notifications
+        form_h += 30.0
+            + legend_h
+            + 4.0
+            + label_h
+            + gap
+            + label_h
+            + gap
+            + label_h
+            + gap
+            + 18.75
+            + gap
+            + 36.0; // Notifications (+ quiet rows)
         form_h += form_gap;
         form_h += 30.0 + legend_h + 4.0 + 20.25 + gap + 36.0; // System
         form_h += form_gap + 4.0 + 36.0; // actions
@@ -2547,6 +2579,12 @@ impl Ui {
         y += 30.0 + legend_h + 4.0;
         s.label[2] = R::new(form_x, y, form_w, text_h);
         s.field[2] = R::new(form_x, y + text_h + 6.0, form_w, field_h);
+        y += label_h + gap;
+        s.label[3] = R::new(form_x, y, form_w, text_h);
+        s.field[3] = R::new(form_x, y + text_h + 6.0, form_w, field_h);
+        y += label_h + gap;
+        s.label[4] = R::new(form_x, y, form_w, text_h);
+        s.field[4] = R::new(form_x, y + text_h + 6.0, form_w, field_h);
         y += label_h + gap;
         s.hint = Some(R::new(form_x, y, form_w, 18.75));
         y += 18.75 + gap;
@@ -4229,6 +4267,8 @@ impl Ui {
             "Quick snooze duration (row and bulk buttons)",
             "Time for date-only reminders (HH:MM)",
             "Check interval (seconds)",
+            "Quiet hours start (HH:MM, same as end = off)",
+            "Quiet hours end (HH:MM, may wrap past midnight)",
         ]
         .iter()
         .enumerate()
@@ -4236,7 +4276,7 @@ impl Ui {
             self.text.draw(c, s.label[i].x, s.label[i].y, text, &label);
         }
 
-        let inputs = [&f.snooze, &f.time, &f.poll];
+        let inputs = [&f.snooze, &f.time, &f.poll, &f.quiet_start, &f.quiet_end];
         for (i, (field, value)) in s.field.iter().zip(inputs).enumerate() {
             self.field(
                 c,

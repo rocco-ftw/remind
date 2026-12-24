@@ -68,6 +68,8 @@ struct App {
     /// Last tick attempt, successful or not; spaces retries after a failure.
     last_tick_attempt: Instant,
     tick_failed: bool,
+    /// Runtime pause (tray menu): reminders hold until this instant.
+    paused_until: Option<Instant>,
     /// When the last wheel notch landed / animation frame ran; paces the
     /// smooth-scroll easing in `about_to_wait`.
     last_scroll_anim: Instant,
@@ -222,6 +224,7 @@ impl App {
             last_tick: Instant::now(),
             last_tick_attempt: Instant::now(),
             tick_failed: false,
+            paused_until: None,
             last_scroll_anim: Instant::now(),
             store,
             scale: 1.0,
@@ -894,6 +897,8 @@ impl App {
         f.snooze = ui::Input::new(self.cfg.default_snooze.clone());
         f.time = ui::Input::new(self.cfg.default_time.clone());
         f.poll = ui::Input::new(self.cfg.poll_secs.to_string());
+        f.quiet_start = ui::Input::new(self.cfg.quiet_start.clone());
+        f.quiet_end = ui::Input::new(self.cfg.quiet_end.clone());
         f.autostart = autostart_enabled();
         f.focus = None;
         f.saved = false;
@@ -915,6 +920,8 @@ impl App {
         }
         cfg.default_snooze = f.snooze.text.trim().to_string();
         cfg.default_time = f.time.text.trim().to_string();
+        cfg.quiet_start = f.quiet_start.text.trim().to_string();
+        cfg.quiet_end = f.quiet_end.text.trim().to_string();
 
         let saved = match &self.cfg_path {
             Some(path) => cfg.save(path),
@@ -1545,6 +1552,21 @@ impl ApplicationHandler for App {
             event_loop.exit();
             return;
         }
+        if let Some(minutes) = tray::take_pause() {
+            if minutes < 0 {
+                self.paused_until = None;
+                log::info!("reminders resumed");
+            } else {
+                self.paused_until = Some(start + Duration::from_secs(minutes as u64 * 60));
+                log::info!("reminders paused for {minutes} min");
+            }
+            self.ui.notify(if minutes < 0 {
+                "Reminders resumed".to_string()
+            } else {
+                format!("Reminders paused for {minutes} min")
+            });
+            dirty = true;
+        }
         // A fresh TaskbarCreated request attempts immediately; a failed
         // attempt retries every 2s until the shell accepts the icon again.
         let tray_retry_due = tray::take_readd() || self.tray_retry_at.is_some_and(|t| start >= t);
@@ -1612,12 +1634,17 @@ impl ApplicationHandler for App {
         }
 
         let poll = Duration::from_secs(self.cfg.poll_secs.max(1));
+        // Quiet hours / tray pause: hold all firings. Due reminders stay
+        // unfired and fire on the first tick after the hold ends (repeats
+        // skip forward via complete(), as after sleep).
+        let held = self.paused_until.is_some_and(|t| t > start)
+            || self.cfg.in_quiet_hours(Local::now().time());
         // Normal gate: poll elapsed since the last successful tick. After a
         // failure `last_tick` stays behind (so no reminder is skipped), so
         // the normal gate would stay open on every wakeup; retries instead
         // use the attempt gate, spacing them by `poll` as well.
-        let tick_due = !self.tick_failed && self.last_tick.elapsed() >= poll;
-        let tick_retry_due = self.tick_failed && self.last_tick_attempt.elapsed() >= poll;
+        let tick_due = !held && !self.tick_failed && self.last_tick.elapsed() >= poll;
+        let tick_retry_due = !held && self.tick_failed && self.last_tick_attempt.elapsed() >= poll;
         if tick_due || tick_retry_due {
             self.last_tick_attempt = start;
             let now = Local::now();

@@ -21,6 +21,7 @@ pub fn path_data(name: &str) -> Option<&'static str> {
         "text" => "M5 6h14M5 11h14M5 16h9",
         "calendar" => "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
         "play" => "M8 5l11 7-11 7z",
+        "pause" => "M9 5v14M15 5v14",
         "bell" => "M6 17v-6a6 6 0 1112 0v6l2 2H4zM10 21h4",
         "tag" => "M3 12V4h8l10 10-8 8zM7.5 8.5h.01",
         "snooze" => "M12 8v5l3 2M12 21a8 8 0 100-16 8 8 0 000 16zM4 4l3-2M20 4l-3-2",

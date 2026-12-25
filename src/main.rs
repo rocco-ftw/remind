@@ -944,6 +944,23 @@ impl App {
         self.redraw();
     }
 
+    /// Applies a pause request: positive minutes pauses that long,
+    /// negative resumes now. Mirrors state into the header button.
+    fn set_pause(&mut self, minutes: i32, now: Instant) {
+        if minutes < 0 {
+            self.paused_until = None;
+            self.ui.paused = false;
+            log::info!("reminders resumed");
+            self.ui.notify("Reminders resumed");
+        } else {
+            self.paused_until = Some(now + Duration::from_secs(minutes as u64 * 60));
+            self.ui.paused = true;
+            log::info!("reminders paused for {minutes} min");
+            self.ui
+                .notify(format!("Reminders paused for {minutes} min"));
+        }
+    }
+
     fn test_notification(&mut self) {
         let r = Reminder::adhoc(
             "Test reminder",
@@ -1105,6 +1122,14 @@ impl App {
             A::Fold => self.ui.compact = !self.ui.compact,
             A::ClearTag => self.ui.tag = None,
             A::Test => self.test_notification(),
+            A::TogglePause => {
+                let now = Instant::now();
+                if self.paused_until.is_some_and(|t| t > now) {
+                    self.set_pause(-1, now);
+                } else {
+                    self.set_pause(60, now);
+                }
+            }
             A::Search(x) => {
                 if let Some(l) = &self.layout {
                     self.ui.focus_search_at(l, x, self.scale);
@@ -1553,18 +1578,7 @@ impl ApplicationHandler for App {
             return;
         }
         if let Some(minutes) = tray::take_pause() {
-            if minutes < 0 {
-                self.paused_until = None;
-                log::info!("reminders resumed");
-            } else {
-                self.paused_until = Some(start + Duration::from_secs(minutes as u64 * 60));
-                log::info!("reminders paused for {minutes} min");
-            }
-            self.ui.notify(if minutes < 0 {
-                "Reminders resumed".to_string()
-            } else {
-                format!("Reminders paused for {minutes} min")
-            });
+            self.set_pause(minutes, start);
             dirty = true;
         }
         // A fresh TaskbarCreated request attempts immediately; a failed
@@ -1639,6 +1653,11 @@ impl ApplicationHandler for App {
         // skip forward via complete(), as after sleep).
         let held = self.paused_until.is_some_and(|t| t > start)
             || self.cfg.in_quiet_hours(Local::now().time());
+        // Pause expired on its own: flip the header button back.
+        if self.ui.paused && !self.paused_until.is_some_and(|t| t > start) {
+            self.ui.paused = false;
+            dirty = true;
+        }
         // Normal gate: poll elapsed since the last successful tick. After a
         // failure `last_tick` stays behind (so no reminder is skipped), so
         // the normal gate would stay open on every wakeup; retries instead

@@ -134,6 +134,8 @@ pub enum Action {
     /// Click x in the search field, for caret placement.
     Search(f32),
     Test,
+    /// Toggle the tray-style reminder pause from the dashboard header.
+    TogglePause,
     New,
     Tab(Tab),
     Fold,
@@ -663,6 +665,7 @@ pub struct Layout {
     pub lede: bool,
     pub search: R,
     pub btn_test: R,
+    pub btn_pause: R,
     pub btn_new: R,
     pub scroll: R,
     pub stats: Vec<R>,
@@ -947,6 +950,9 @@ impl Layout {
         }
         if self.btn_test.contains(x, y) {
             return Some(Action::Test);
+        }
+        if self.btn_pause.contains(x, y) {
+            return Some(Action::TogglePause);
         }
         if self.btn_new.contains(x, y) {
             return Some(Action::New);
@@ -1422,6 +1428,8 @@ pub struct Ui {
     pub tag: Option<String>,
     pub selected: HashSet<u64>,
     pub search: Input,
+    /// Mirrors the app's tray pause state for the header button label.
+    pub paused: bool,
     pub compact: bool,
     pub dialog: Option<Dialog>,
     pub dialog_scroll: ScrollState,
@@ -1473,6 +1481,7 @@ impl Ui {
             tag: None,
             selected: HashSet::new(),
             search: Input::default(),
+            paused: false,
             compact: false,
             dialog: None,
             dialog_scroll: ScrollState::default(),
@@ -2034,6 +2043,24 @@ impl Ui {
                     scale,
                 )
                 .width;
+        // Pause/Resume toggle: measure the wider label so toggling the
+        // pause state never shifts the header layout.
+        let pause_w = 2.0
+            + 30.0
+            + 16.0
+            + 8.0
+            + ["Pause", "Resume"]
+                .iter()
+                .map(|s| {
+                    self.text
+                        .measure(
+                            s,
+                            &sans_control(13.5, Weight::MEDIUM, self.theme.ink),
+                            scale,
+                        )
+                        .width
+                })
+                .fold(0.0f32, f32::max);
         let lede_h = if compact_head || self.view_settings {
             0.0
         } else {
@@ -2042,7 +2069,7 @@ impl Ui {
         let actions_below = !stacked
             && !self.view_settings
             && heading_w > 0.0
-            && 120.0 + 9.0 + test_w + 9.0 + new_w > header_w - heading_w - 16.0;
+            && 120.0 + 9.0 + test_w + 9.0 + pause_w + 9.0 + new_w > header_w - heading_w - 16.0;
 
         // Stacked `.page-head` is a column: h1, 14px gap, then the actions.
         let head_content_h = if (stacked && !self.view_settings) || actions_below {
@@ -2166,7 +2193,7 @@ impl Ui {
         // `box-sizing: border-box`: the 1px borders sit outside the 15px padding.
         // (`test_w`/`new_w` were measured above, beside the heading width.)
         let mut search_w = if stacked {
-            (header_w - 18.0 - test_w - new_w).max(0.0)
+            (header_w - 18.0 - test_w - pause_w - new_w).max(0.0)
         } else if compact_head {
             196.0
         } else {
@@ -2176,14 +2203,14 @@ impl Ui {
             // Shrink the search field (min 120px) so the actions start at
             // or after the heading's end instead of overlapping it.
             let avail = header_w - heading_w - 16.0;
-            if search_w + 9.0 + test_w + 9.0 + new_w > avail {
-                search_w = (avail - 9.0 - test_w - 9.0 - new_w).max(120.0);
+            if search_w + 9.0 + test_w + 9.0 + pause_w + 9.0 + new_w > avail {
+                search_w = (avail - 9.0 - test_w - 9.0 - pause_w - 9.0 - new_w).max(120.0);
             }
         } else if actions_below {
             // Full-width row under the heading: fit it exactly, like stacked.
-            search_w = search_w.min((header_w - 18.0 - test_w - new_w).max(0.0));
+            search_w = search_w.min((header_w - 18.0 - test_w - pause_w - new_w).max(0.0));
         }
-        let total = search_w + 9.0 + test_w + 9.0 + new_w;
+        let total = search_w + 9.0 + test_w + 9.0 + pause_w + 9.0 + new_w;
         let ax = if stacked || actions_below {
             header_x
         } else {
@@ -2200,7 +2227,8 @@ impl Ui {
         };
         l.search = R::new(ax, ay, search_w, 36.0);
         l.btn_test = R::new(l.search.right() + 9.0, ay, test_w, 36.0);
-        l.btn_new = R::new(l.btn_test.right() + 9.0, ay, new_w, 36.0);
+        l.btn_pause = R::new(l.btn_test.right() + 9.0, ay, pause_w, 36.0);
+        l.btn_new = R::new(l.btn_pause.right() + 9.0, ay, new_w, 36.0);
 
         l.scroll = R::new(main_x, scroll_y, main_w, (h - scroll_y).max(0.0));
 
@@ -3538,6 +3566,14 @@ impl Ui {
             "Test",
             false,
             self.hover == Some(Action::Test),
+        );
+        self.button(
+            c,
+            l.btn_pause,
+            if self.paused { "play" } else { "pause" },
+            if self.paused { "Resume" } else { "Pause" },
+            false,
+            self.hover == Some(Action::TogglePause),
         );
         self.button(
             c,

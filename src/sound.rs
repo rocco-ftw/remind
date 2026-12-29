@@ -107,10 +107,64 @@ thread_local! {
     static PLAYBACK: RefCell<Option<(OutputStream, Sink)>> = const { RefCell::new(None) };
 }
 
+/// Loads an MP3 file with minimp3. Symphonia's MP3 decoder returns zero
+/// samples on files with broken Xing headers, so MP3 goes through here.
+fn load_mp3(path: &str) -> Option<Vec<f32>> {
+    let data = std::fs::read(Path::new(path)).ok()?;
+    let mut decoder = minimp3::Decoder::new(&data[..]);
+    let mut raw: Vec<f32> = Vec::new();
+    let mut rate = 0u32;
+    let mut channels = 1usize;
+    while let Ok(frame) = decoder.next_frame() {
+        rate = frame.sample_rate.max(0) as u32;
+        channels = frame.channels.max(1);
+        raw.extend(frame.data.iter().map(|s| *s as f32 / 32768.0));
+    }
+    if raw.is_empty() || rate == 0 {
+        return None;
+    }
+    Some(downmix_resample(raw, channels, rate))
+}
+
+fn downmix_resample(raw: Vec<f32>, channels: usize, in_rate: u32) -> Vec<f32> {
+    let mono: Vec<f32> = if channels == 1 {
+        raw
+    } else {
+        raw.chunks(channels)
+            .map(|c| c.iter().sum::<f32>() / c.len() as f32)
+            .collect()
+    };
+    if in_rate == SR {
+        return mono;
+    }
+    let ratio = in_rate as f64 / SR as f64;
+    let n_out = (mono.len() as f64 / ratio) as usize;
+    let mut res = Vec::with_capacity(n_out);
+    for i in 0..n_out {
+        let pos = i as f64 * ratio;
+        let lo = pos.floor() as usize;
+        let hi = (lo + 1).min(mono.len() - 1);
+        let frac = (pos - lo as f64) as f32;
+        res.push(mono[lo] * (1.0 - frac) + mono[hi] * frac);
+    }
+    res
+}
+
 /// Loads a user sound file (`custom:<path>`) as mono samples at `SR`
 /// (linear resample from the file's own rate). Returns None on any
 /// failure; the caller falls back to a built-in.
 fn load_custom(path: &str) -> Option<Vec<f32>> {
+    let ext = Path::new(path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if ext == "mp3" {
+        return load_mp3(path).or_else(|| load_via_rodio(path));
+    }
+    load_via_rodio(path)
+}
+
+fn load_via_rodio(path: &str) -> Option<Vec<f32>> {
     let file = std::fs::File::open(Path::new(path)).ok()?;
     let decoder = Decoder::new(BufReader::new(file)).ok()?;
     let channels = decoder.channels().max(1) as usize;
@@ -122,28 +176,7 @@ fn load_custom(path: &str) -> Option<Vec<f32>> {
     if out.is_empty() || in_rate == 0 {
         return None;
     }
-    let mono: Vec<f32> = if channels == 1 {
-        out
-    } else {
-        out.chunks(channels)
-            .map(|c| c.iter().sum::<f32>() / c.len() as f32)
-            .collect()
-    };
-    if in_rate == SR {
-        return Some(mono);
-    }
-    // Linear resample in_rate -> SR.
-    let ratio = in_rate as f64 / SR as f64;
-    let n_out = (mono.len() as f64 / ratio) as usize;
-    let mut res = Vec::with_capacity(n_out);
-    for i in 0..n_out {
-        let pos = i as f64 * ratio;
-        let lo = pos.floor() as usize;
-        let hi = (lo + 1).min(mono.len() - 1);
-        let frac = (pos - lo as f64) as f32;
-        res.push(mono[lo] * (1.0 - frac) + mono[hi] * frac);
-    }
-    Some(res)
+    Some(downmix_resample(out, channels, in_rate))
 }
 
 /// Plays a sound by name, superseding any sound already playing. Built-in

@@ -179,11 +179,29 @@ fn load_via_rodio(path: &str) -> Option<Vec<f32>> {
     Some(downmix_resample(out, channels, in_rate))
 }
 
+/// Stops whatever is currently playing (toast dismissed/snoozed).
+pub fn stop() {
+    PLAYBACK.with(|slot| {
+        if let Some((_, sink)) = slot.borrow().as_ref() {
+            sink.stop();
+        }
+    });
+}
+
 /// Plays a sound by name, superseding any sound already playing. Built-in
 /// names render synth tones; `custom:<path>` plays the file (falling back
 /// to chimes when it cannot be decoded). Unknown names and "silent" do
 /// nothing (except the custom fallback).
 pub fn play(name: &str) {
+    play_capped(name, None);
+}
+
+/// Like `play`, but stops after `secs` seconds (dialog preview).
+pub fn play_preview(name: &str, secs: f32) {
+    play_capped(name, Some(secs));
+}
+
+fn play_capped(name: &str, cap_secs: Option<f32>) {
     let samples = if let Some(path) = name.strip_prefix("custom:") {
         match load_custom(path.trim()) {
             Some(s) => s,
@@ -195,6 +213,17 @@ pub fn play(name: &str) {
     } else {
         let Some(ns) = notes(name) else { return };
         render(&ns)
+    };
+    let samples = match cap_secs {
+        Some(secs) => {
+            let cap = (secs * SR as f32) as usize;
+            if samples.len() > cap {
+                samples[..cap].to_vec()
+            } else {
+                samples
+            }
+        }
+        None => samples,
     };
     PLAYBACK.with(|slot| {
         let mut slot = slot.borrow_mut();

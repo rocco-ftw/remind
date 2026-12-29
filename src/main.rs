@@ -624,6 +624,8 @@ impl App {
     /// Starts the fade/slide-out; `about_to_wait` removes the window once the
     /// animation has played. The reminder itself is updated by the caller.
     fn begin_toast_close(&mut self, i: usize) {
+        // Stop the reminder sound with the popup, whatever started it.
+        crate::sound::stop();
         let t = &mut self.toasts[i];
         if t.closing.is_some() {
             return;
@@ -1372,7 +1374,7 @@ impl App {
             A::DlgPlay => {
                 if let Some(d) = &self.ui.dialog {
                     let v = dialog_sound_value(d);
-                    crate::sound::play(&v);
+                    crate::sound::play_preview(&v, 3.0);
                 }
             }
             A::DlgHourUp => self.step_hour(1),
@@ -1489,7 +1491,7 @@ impl App {
                         if let Some(d) = self.ui.dialog.as_mut() {
                             d.sound = i as usize;
                             d.custom_sound = Some(path.clone());
-                            crate::sound::play(&format!("custom:{path}"));
+                            crate::sound::play_preview(&format!("custom:{path}"), 3.0);
                         }
                     }
                 } else if let Some(d) = self.ui.dialog.as_mut() {
@@ -1497,7 +1499,7 @@ impl App {
                         Some(0) => {
                             d.sound = i as usize;
                             let v = dialog_sound_value(d);
-                            crate::sound::play(&v);
+                            crate::sound::play_preview(&v, 3.0);
                         }
                         Some(1) => d.snooze = i as usize,
                         _ => {}

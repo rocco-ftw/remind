@@ -190,6 +190,8 @@ pub enum Action {
     SetTest,
     SetAutostart,
     SetOpenDir,
+    SetBackup,
+    SetRestore,
 
     ToastDismiss,
 }
@@ -777,6 +779,8 @@ pub struct SettingsLayout {
     pub auto_check: R,
     pub auto_label: R,
     pub open_dir: R,
+    pub backup: R,
+    pub restore: R,
     pub save: R,
     pub error: Option<R>,
     pub sep: [f32; 2],
@@ -933,6 +937,12 @@ impl Layout {
             }
             if s.open_dir.contains(x, y) {
                 return Some(Action::SetOpenDir);
+            }
+            if s.backup.contains(x, y) {
+                return Some(Action::SetBackup);
+            }
+            if s.restore.contains(x, y) {
+                return Some(Action::SetRestore);
             }
             if s.save.contains(x, y) {
                 return Some(Action::SetSave);
@@ -2541,7 +2551,7 @@ impl Ui {
             + gap
             + 36.0; // Notifications (+ quiet rows)
         form_h += form_gap;
-        form_h += 30.0 + legend_h + 4.0 + 20.25 + gap + 36.0; // System
+        form_h += 30.0 + legend_h + 4.0 + 20.25 + gap + 36.0 + gap + 36.0; // System (+ backup row)
         form_h += form_gap + 4.0 + 36.0; // actions
 
         // The error block sits between System and Save in placement, so its
@@ -2629,6 +2639,11 @@ impl Ui {
         y += 20.25 + gap;
         let ow = btn(self, "Open data folder");
         s.open_dir = R::new(form_x, y, ow, 36.0);
+        y += 36.0 + gap;
+        let bw = btn(self, "Export backup");
+        s.backup = R::new(form_x, y, bw, 36.0);
+        let rw2 = btn(self, "Import backup");
+        s.restore = R::new(form_x + bw + 9.0, y, rw2, 36.0);
         y += 36.0 + form_gap;
 
         if let Some(err) = &self.settings_form.error {
@@ -4360,6 +4375,18 @@ impl Ui {
             s.open_dir,
             "Open data folder",
             self.hover == Some(Action::SetOpenDir),
+        );
+        self.plain_button(
+            c,
+            s.backup,
+            "Export backup",
+            self.hover == Some(Action::SetBackup),
+        );
+        self.plain_button(
+            c,
+            s.restore,
+            "Import backup",
+            self.hover == Some(Action::SetRestore),
         );
 
         if let Some(err) = s.error {

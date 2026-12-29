@@ -981,6 +981,49 @@ impl App {
         self.redraw();
     }
 
+    fn export_backup(&mut self) {
+        let Some(store) = self.store.clone() else {
+            self.ui.notify("no reminder store available");
+            return;
+        };
+        let stamp = Local::now().format("%Y%m%d-%H%M%S");
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(format!("remind-backup-{stamp}.json"))
+            .add_filter("Remind backup (*.json)", &["json"])
+            .save_file()
+        else {
+            return;
+        };
+        match store.export_to(&path) {
+            Ok(()) => self
+                .ui
+                .notify(format!("Backup saved to {}", path.display())),
+            Err(e) => self.ui.notify(format!("{e:#}")),
+        }
+        self.redraw();
+    }
+
+    fn import_backup(&mut self) {
+        let Some(store) = self.store.clone() else {
+            self.ui.notify("no reminder store available");
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Remind backup (*.json)", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+        match store.import_from(&path) {
+            Ok(n) => {
+                self.reload();
+                self.ui.notify(format!("Imported {n} reminder(s)"));
+            }
+            Err(e) => self.ui.notify(format!("{e:#}")),
+        }
+        self.redraw();
+    }
+
     fn open_data_dir(&mut self) {
         let dir = self
             .store
@@ -1395,6 +1438,8 @@ impl App {
             A::SetTest => self.test_notification(),
             A::SetAutostart => self.toggle_autostart(),
             A::SetOpenDir => self.open_data_dir(),
+            A::SetBackup => self.export_backup(),
+            A::SetRestore => self.import_backup(),
             A::ToastDismiss => self.ui.toast = None,
         }
         self.redraw();

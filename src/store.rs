@@ -186,6 +186,40 @@ impl Store {
         let (_lock, db) = self.locked_db()?;
         f(&db)
     }
+
+    /// Writes the current store as pretty JSON to `dest` (export/backup).
+    pub fn export_to(&self, dest: &std::path::Path) -> Result<()> {
+        let json =
+            self.read(|db| serde_json::to_string_pretty(db).context("cannot serialize data"))?;
+        let mut f =
+            File::create(dest).with_context(|| format!("cannot create {}", dest.display()))?;
+        f.write_all(json.as_bytes())
+            .with_context(|| format!("cannot write {}", dest.display()))?;
+        f.sync_all().context("cannot flush backup file")?;
+        Ok(())
+    }
+
+    /// Replaces the store with the backup at `src_path`. The previous
+    /// store is kept aside as `<name>.pre-import-<timestamp>` first, and
+    /// the import file goes through the same load/salvage rules as the
+    /// live store (a future-version file is refused untouched).
+    pub fn import_from(&self, src_path: &std::path::Path) -> Result<usize> {
+        // Parse + salvage via a throwaway store over the import file.
+        let other = Store::new(src_path.to_path_buf());
+        let imported = other.load()?;
+        let count = imported.reminders.len();
+        // load() may have moved a corrupt import aside; if the file is
+        // gone now, its parsed Db is still the salvaged result.
+        let _lock = self.open_lock()?;
+        if self.path.exists() {
+            let ts = Local::now().format("%Y%m%d%H%M%S");
+            let keep = self.path.with_extension(format!("pre-import-{ts}.json"));
+            fs::rename(&self.path, &keep)
+                .with_context(|| format!("cannot set aside current data to {}", keep.display()))?;
+        }
+        self.save(&imported)?;
+        Ok(count)
+    }
 }
 
 #[cfg(test)]

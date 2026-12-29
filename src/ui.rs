@@ -3572,7 +3572,7 @@ impl Ui {
             l.btn_pause,
             if self.paused { "play" } else { "pause" },
             if self.paused { "Resume" } else { "Pause" },
-            false,
+            self.paused,
             self.hover == Some(Action::TogglePause),
         );
         self.button(

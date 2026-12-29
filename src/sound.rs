@@ -1,8 +1,10 @@
 use std::cell::RefCell;
 use std::f32::consts::TAU;
+use std::io::BufReader;
+use std::path::Path;
 
 use rodio::buffer::SamplesBuffer;
-use rodio::{OutputStream, Sink};
+use rodio::{Decoder, OutputStream, Sink, Source};
 
 const SR: u32 = 44_100;
 
@@ -105,11 +107,62 @@ thread_local! {
     static PLAYBACK: RefCell<Option<(OutputStream, Sink)>> = const { RefCell::new(None) };
 }
 
-/// Plays a built-in sound, superseding any sound already playing. Unknown
-/// names and "silent" do nothing.
+/// Loads a user sound file (`custom:<path>`) as mono samples at `SR`
+/// (linear resample from the file's own rate). Returns None on any
+/// failure; the caller falls back to a built-in.
+fn load_custom(path: &str) -> Option<Vec<f32>> {
+    let file = std::fs::File::open(Path::new(path)).ok()?;
+    let decoder = Decoder::new(BufReader::new(file)).ok()?;
+    let channels = decoder.channels().max(1) as usize;
+    let in_rate = decoder.sample_rate();
+    let mut out: Vec<f32> = Vec::new();
+    for s in decoder.convert_samples::<f32>() {
+        out.push(s);
+    }
+    if out.is_empty() || in_rate == 0 {
+        return None;
+    }
+    let mono: Vec<f32> = if channels == 1 {
+        out
+    } else {
+        out.chunks(channels)
+            .map(|c| c.iter().sum::<f32>() / c.len() as f32)
+            .collect()
+    };
+    if in_rate == SR {
+        return Some(mono);
+    }
+    // Linear resample in_rate -> SR.
+    let ratio = in_rate as f64 / SR as f64;
+    let n_out = (mono.len() as f64 / ratio) as usize;
+    let mut res = Vec::with_capacity(n_out);
+    for i in 0..n_out {
+        let pos = i as f64 * ratio;
+        let lo = pos.floor() as usize;
+        let hi = (lo + 1).min(mono.len() - 1);
+        let frac = (pos - lo as f64) as f32;
+        res.push(mono[lo] * (1.0 - frac) + mono[hi] * frac);
+    }
+    Some(res)
+}
+
+/// Plays a sound by name, superseding any sound already playing. Built-in
+/// names render synth tones; `custom:<path>` plays the file (falling back
+/// to chimes when it cannot be decoded). Unknown names and "silent" do
+/// nothing (except the custom fallback).
 pub fn play(name: &str) {
-    let Some(ns) = notes(name) else { return };
-    let samples = render(&ns);
+    let samples = if let Some(path) = name.strip_prefix("custom:") {
+        match load_custom(path.trim()) {
+            Some(s) => s,
+            None => {
+                log::warn!("custom sound '{path}' unavailable; playing chimes");
+                render(&notes("chimes").unwrap_or_default())
+            }
+        }
+    } else {
+        let Some(ns) = notes(name) else { return };
+        render(&ns)
+    };
     PLAYBACK.with(|slot| {
         let mut slot = slot.borrow_mut();
         if let Some((_, sink)) = slot.as_ref() {

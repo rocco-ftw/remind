@@ -100,6 +100,11 @@ pub fn next_on_days(
 pub fn validate_sound(s: &str) -> Result<()> {
     if SOUNDS.contains(&s) {
         Ok(())
+    } else if let Some(p) = s.strip_prefix("custom:") {
+        if p.trim().is_empty() {
+            bail!("custom sound path must not be empty");
+        }
+        Ok(())
     } else {
         bail!("unknown sound '{s}' (use {})", SOUNDS.join(", "))
     }
@@ -272,7 +277,12 @@ impl Db {
             if !(1..=604_800).contains(&r.snooze_secs) {
                 r.snooze_secs = default_snooze();
             }
-            if !SOUNDS.contains(&r.sound.as_str()) {
+            if !SOUNDS.contains(&r.sound.as_str())
+                && !r
+                    .sound
+                    .strip_prefix("custom:")
+                    .is_some_and(|p| !p.trim().is_empty())
+            {
                 r.sound = default_sound();
             }
         }

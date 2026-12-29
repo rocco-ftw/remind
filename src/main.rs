@@ -179,6 +179,27 @@ impl FrameStats {
     }
 }
 
+/// The dialog's stored sound value: a built-in key, or `custom:<path>`
+/// when the Custom file entry (index == SOUNDS.len()) is selected.
+fn dialog_sound_value(d: &ui::Dialog) -> String {
+    if d.sound >= ui::SOUNDS.len() {
+        match &d.custom_sound {
+            Some(p) => format!("custom:{p}"),
+            None => "custom:".to_string(),
+        }
+    } else {
+        ui::SOUNDS[d.sound].0.to_string()
+    }
+}
+
+/// Picks a custom sound file. Returns its path, if one was chosen.
+fn pick_sound_file() -> Option<String> {
+    rfd::FileDialog::new()
+        .add_filter("Audio files", &["wav", "mp3", "ogg", "flac", "m4a"])
+        .pick_file()
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
 /// Accumulates wheel `dy` into a scroll target; pixel deltas (trackpads)
 /// also move the displayed offset directly.
 fn scroll_by(state: &mut ui::ScrollState, dy: f32, smooth: bool) {
@@ -818,6 +839,26 @@ impl App {
                 return;
             }
         };
+        // Custom sound chosen via keyboard but no file picked yet: ask now;
+        // cancelling the picker aborts the save.
+        let sound = if d.sound >= ui::SOUNDS.len() && d.custom_sound.is_none() {
+            match pick_sound_file() {
+                Some(p) => {
+                    if let Some(dd) = self.ui.dialog.as_mut() {
+                        dd.custom_sound = Some(p.clone());
+                    }
+                    format!("custom:{p}")
+                }
+                None => {
+                    self.ui
+                        .notify("Pick a sound file, or choose a built-in sound");
+                    self.redraw();
+                    return;
+                }
+            }
+        } else {
+            dialog_sound_value(&d)
+        };
         let description = d.desc.text.trim().to_string();
         let repeat_days = if d.repeat && !d.monthly {
             let mut v = d.days_list();
@@ -833,7 +874,6 @@ impl App {
         };
         let repeat_secs = if d.repeat { None } else { d.kept };
         let tags = crate::model::normalize_tags(vec![d.tags.text.clone()]);
-        let sound = ui::SOUNDS[d.sound].0.to_string();
         let snooze_secs = ui::SNOOZES[d.snooze].0;
         let editing = d.editing;
 
@@ -1331,7 +1371,8 @@ impl App {
             }
             A::DlgPlay => {
                 if let Some(d) = &self.ui.dialog {
-                    crate::sound::play(ui::SOUNDS[d.sound].0);
+                    let v = dialog_sound_value(d);
+                    crate::sound::play(&v);
                 }
             }
             A::DlgHourUp => self.step_hour(1),
@@ -1438,15 +1479,31 @@ impl App {
                 }
             }
             A::DlgMenu(i) => {
-                if let Some(d) = self.ui.dialog.as_mut() {
+                let picked_custom = if let Some(d) = &self.ui.dialog {
+                    d.menu == Some(0) && i as usize >= ui::SOUNDS.len()
+                } else {
+                    false
+                };
+                if picked_custom {
+                    if let Some(path) = pick_sound_file() {
+                        if let Some(d) = self.ui.dialog.as_mut() {
+                            d.sound = i as usize;
+                            d.custom_sound = Some(path.clone());
+                            crate::sound::play(&format!("custom:{path}"));
+                        }
+                    }
+                } else if let Some(d) = self.ui.dialog.as_mut() {
                     match d.menu {
                         Some(0) => {
                             d.sound = i as usize;
-                            crate::sound::play(ui::SOUNDS[d.sound].0);
+                            let v = dialog_sound_value(d);
+                            crate::sound::play(&v);
                         }
                         Some(1) => d.snooze = i as usize,
                         _ => {}
                     }
+                }
+                if let Some(d) = self.ui.dialog.as_mut() {
                     d.menu = None;
                 }
             }

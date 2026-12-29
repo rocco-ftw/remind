@@ -555,6 +555,8 @@ pub struct Dialog {
     pub kept: Option<i64>,
     /// Which select popup is open: 0 sound, 1 snooze.
     pub menu: Option<usize>,
+    /// Chosen custom sound file path (menu index 5), as `custom:<path>` value part.
+    pub custom_sound: Option<String>,
     /// Calendar picker shown under the date field.
     pub cal_open: bool,
     /// Month (1-12) and year the calendar is showing.
@@ -593,6 +595,7 @@ impl Dialog {
             armed_at: None,
             kept: None,
             menu: None,
+            custom_sound: None,
             cal_open: false,
             cal_month: at.month(),
             cal_year: at.year(),
@@ -626,7 +629,12 @@ impl Dialog {
             repeat: !r.repeat_days.is_empty() || r.repeat_month_day.is_some(),
             monthly: r.repeat_month_day.is_some(),
             days,
-            sound: SOUNDS.iter().position(|(k, _)| *k == r.sound).unwrap_or(0),
+            sound: if r.sound.starts_with("custom:") {
+                SOUNDS.len()
+            } else {
+                SOUNDS.iter().position(|(k, _)| *k == r.sound).unwrap_or(0)
+            },
+            custom_sound: r.sound.strip_prefix("custom:").map(|p| p.to_string()),
             snooze: SNOOZES
                 .iter()
                 .position(|(v, _)| *v == r.snooze_secs)
@@ -1961,7 +1969,7 @@ impl Ui {
                     Key::Escape | Key::Enter => d.menu = None,
                     Key::Up | Key::Down => {
                         let n = if kind == 0 {
-                            SOUNDS.len()
+                            SOUNDS.len() + 1
                         } else {
                             SNOOZES.len()
                         };
@@ -2995,7 +3003,11 @@ impl Ui {
 
         if let Some(k) = d.menu {
             let anchor = if k == 0 { dl.sound } else { dl.snooze };
-            let items = if k == 0 { SOUNDS.len() } else { SNOOZES.len() };
+            let items = if k == 0 {
+                SOUNDS.len() + 1
+            } else {
+                SNOOZES.len()
+            };
             let mh = items as f32 * 32.0 + 8.0;
             let top = anchor.bottom() + 4.0;
             let menu = R::new(anchor.x, top.min(inner.bottom() - mh - 4.0), anchor.w, mh);
@@ -5365,8 +5377,23 @@ impl Ui {
         }
 
         // -------------------------------------------------------- sound/snooze
-        let sound = SOUNDS[dlg.sound].1;
-        self.select_box(c, dl.sound, sound, self.hover == Some(Action::DlgSound));
+        let sound_label: String = if dlg.sound >= SOUNDS.len() {
+            match &dlg.custom_sound {
+                Some(p) => std::path::Path::new(p)
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Custom file".to_string()),
+                None => "Custom file…".to_string(),
+            }
+        } else {
+            SOUNDS[dlg.sound].1.to_string()
+        };
+        self.select_box(
+            c,
+            dl.sound,
+            &sound_label,
+            self.hover == Some(Action::DlgSound),
+        );
         let play_hover = self.hover == Some(Action::DlgPlay);
         let play = snapped(dl.play, c.scale);
         if play_hover {
@@ -5438,7 +5465,11 @@ impl Ui {
                     c.fill_rr(*r, 7.0, t.select);
                 }
                 let label = if dl.menu_kind == 0 {
-                    SOUNDS[i].1.to_string()
+                    if i >= SOUNDS.len() {
+                        "Custom file…".to_string()
+                    } else {
+                        SOUNDS[i].1.to_string()
+                    }
                 } else {
                     format!("Snooze {}", SNOOZES[i].1)
                 };

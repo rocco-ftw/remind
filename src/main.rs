@@ -1082,8 +1082,33 @@ impl App {
 
     fn key(&mut self, key: ui::Key, shift: bool) {
         let now = Local::now();
+        // Clipboard editing keys (Ctrl+A/C/X/V) apply to whichever text
+        // field is focused; they take priority over app shortcuts.
+        let key = if self.mods.control_key() {
+            match key {
+                ui::Key::Char(c) if c.eq_ignore_ascii_case(&'a') => ui::Key::SelectAll,
+                ui::Key::Char(c) if c.eq_ignore_ascii_case(&'c') => ui::Key::Copy,
+                ui::Key::Char(c) if c.eq_ignore_ascii_case(&'x') => ui::Key::Cut,
+                ui::Key::Char(c) if c.eq_ignore_ascii_case(&'v') => ui::Key::Paste,
+                other => other,
+            }
+        } else {
+            key
+        };
+        let mut clip = ui::Clipboard {
+            get: &mut || {
+                arboard::Clipboard::new()
+                    .ok()
+                    .and_then(|mut c| c.get_text().ok())
+            },
+            set: &mut |s: &str| {
+                if let Ok(mut c) = arboard::Clipboard::new() {
+                    let _ = c.set_text(s.to_string());
+                }
+            },
+        };
         if self.ui.dialog.is_some() {
-            if let Some(a) = self.ui.key(key, shift, now) {
+            if let Some(a) = self.ui.key(key, shift, now, &mut clip) {
                 self.apply(a);
             }
             self.redraw();
@@ -1117,7 +1142,7 @@ impl App {
             return;
         }
 
-        if let Some(a) = self.ui.key(key, shift, now) {
+        if let Some(a) = self.ui.key(key, shift, now, &mut clip) {
             self.apply(a);
         }
         self.redraw();

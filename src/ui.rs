@@ -117,6 +117,14 @@ pub enum Key {
     Tab,
     Enter,
     Escape,
+    /// Ctrl+A
+    SelectAll,
+    /// Ctrl+C
+    Copy,
+    /// Ctrl+X
+    Cut,
+    /// Ctrl+V (text supplied by the caller through the clipboard reader)
+    Paste,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -319,13 +327,20 @@ pub struct Input {
     pub text: String,
     /// Caret position in characters, not bytes.
     pub caret: usize,
+    /// Selection anchor in characters; `None` = no selection.
+    /// The selection spans `anchor..caret` (either direction).
+    pub anchor: Option<usize>,
 }
 
 impl Input {
     pub fn new(text: impl Into<String>) -> Input {
         let text = text.into();
         let caret = text.chars().count();
-        Input { text, caret }
+        Input {
+            text,
+            caret,
+            anchor: None,
+        }
     }
 
     fn byte_at(&self, ch: usize) -> usize {
@@ -335,45 +350,119 @@ impl Input {
             .map_or(self.text.len(), |(i, _)| i)
     }
 
+    /// Selected range as (start, end) char indices, if any.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let a = self.anchor?;
+        if a == self.caret {
+            None
+        } else {
+            Some((a.min(self.caret), a.max(self.caret)))
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        self.anchor = Some(0);
+        self.caret = self.text.chars().count();
+    }
+
+    /// Removes the selection, leaving the caret at its start.
+    fn delete_selection(&mut self) -> bool {
+        let Some((s, e)) = self.selection() else {
+            return false;
+        };
+        let (bs, be) = (self.byte_at(s), self.byte_at(e));
+        self.text.replace_range(bs..be, "");
+        self.caret = s;
+        self.anchor = None;
+        true
+    }
+
+    pub fn selected_text(&self) -> String {
+        match self.selection() {
+            Some((s, e)) => self.text[self.byte_at(s)..self.byte_at(e)].to_string(),
+            None => String::new(),
+        }
+    }
+
     pub fn insert(&mut self, ch: char) {
+        self.delete_selection();
         let at = self.byte_at(self.caret);
         self.text.insert(at, ch);
         self.caret += 1;
+        self.anchor = None;
+    }
+
+    pub fn insert_str(&mut self, s: &str) {
+        self.delete_selection();
+        let at = self.byte_at(self.caret);
+        self.text.insert_str(at, s);
+        self.caret += s.chars().count();
+        self.anchor = None;
     }
 
     pub fn backspace(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
         if self.caret == 0 {
             return;
         }
         let at = self.byte_at(self.caret - 1);
         self.text.remove(at);
         self.caret -= 1;
+        self.anchor = None;
     }
 
     pub fn delete(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
         if self.caret >= self.text.chars().count() {
             return;
         }
         let at = self.byte_at(self.caret);
         self.text.remove(at);
+        self.anchor = None;
     }
 
     pub fn left(&mut self) {
+        if self.anchor.is_some() {
+            if let Some((s, _)) = self.selection() {
+                self.caret = s;
+            }
+            self.anchor = None;
+            return;
+        }
         self.caret = self.caret.saturating_sub(1);
     }
     pub fn right(&mut self) {
+        if self.anchor.is_some() {
+            if let Some((_, e)) = self.selection() {
+                self.caret = e;
+            }
+            self.anchor = None;
+            return;
+        }
         self.caret = (self.caret + 1).min(self.text.chars().count());
     }
     pub fn home(&mut self) {
         self.caret = 0;
+        self.anchor = None;
     }
     pub fn end(&mut self) {
         self.caret = self.text.chars().count();
+        self.anchor = None;
     }
 }
 
+/// Clipboard access for `edit_input` (Ctrl+C/X/V), supplied by the caller.
+pub struct Clipboard<'a> {
+    pub get: &'a mut dyn FnMut() -> Option<String>,
+    pub set: &'a mut dyn FnMut(&str),
+}
+
 /// Applies one editing key to a buffer. Returns false for keys it ignores.
-fn edit_input(input: &mut Input, key: Key) -> bool {
+fn edit_input(input: &mut Input, key: Key, clip: &mut Clipboard) -> bool {
     match key {
         Key::Char(c) if !c.is_control() => input.insert(c),
         Key::Backspace => input.backspace(),
@@ -382,6 +471,25 @@ fn edit_input(input: &mut Input, key: Key) -> bool {
         Key::Right => input.right(),
         Key::Home => input.home(),
         Key::End => input.end(),
+        Key::SelectAll => input.select_all(),
+        Key::Copy => {
+            let s = input.selected_text();
+            if !s.is_empty() {
+                (clip.set)(&s);
+            }
+        }
+        Key::Cut => {
+            let s = input.selected_text();
+            if !s.is_empty() {
+                (clip.set)(&s);
+                input.backspace();
+            }
+        }
+        Key::Paste => {
+            if let Some(s) = (clip.get)() {
+                input.insert_str(&s);
+            }
+        }
         _ => return false,
     }
     true
@@ -1837,7 +1945,13 @@ impl Ui {
 
     /// Handles one key press. Text editing happens in place; anything that
     /// needs the store comes back as an `Action`.
-    pub fn key(&mut self, key: Key, shift: bool, now: DateTime<Local>) -> Option<Action> {
+    pub fn key(
+        &mut self,
+        key: Key,
+        shift: bool,
+        now: DateTime<Local>,
+        clip: &mut Clipboard,
+    ) -> Option<Action> {
         // A keystroke restarts the blink phase, keeping the caret solid while
         // you type (VS Code behavior).
         self.poke_caret();
@@ -1916,7 +2030,7 @@ impl Ui {
                         }
                     }
                 }
-                edit_input(input, key);
+                edit_input(input, key, clip);
             }
             return None;
         }
@@ -1959,7 +2073,7 @@ impl Ui {
                                 }
                             }
                         }
-                        edit_input(input, key);
+                        edit_input(input, key, clip);
                     }
                 }
             }
@@ -1970,7 +2084,7 @@ impl Ui {
             match key {
                 Key::Escape | Key::Enter | Key::Tab => self.search_focus = false,
                 _ => {
-                    edit_input(&mut self.search, key);
+                    edit_input(&mut self.search, key, clip);
                 }
             }
         }
@@ -3565,6 +3679,22 @@ impl Ui {
             let (visible, shift, rel) =
                 self.hscroll_window(&search_text, Some(search_caret), &style, c.scale, inner_w);
             caret_rel = rel;
+            if let Some((s, e)) = self.search.selection() {
+                let caret_w = {
+                    let pre: String = search_text.chars().take(search_caret).collect();
+                    self.text.measure(&pre, &style, c.scale).width
+                };
+                let offset_s = (caret_w - rel).max(0.0);
+                let mut w_of = |n: usize| {
+                    let pre: String = search_text.chars().take(n).collect();
+                    self.text.measure(&pre, &style, c.scale).width
+                };
+                let x0 = (text_x + w_of(s) - offset_s).max(text_x);
+                let x1 = (text_x + w_of(e) - offset_s).min(text_x + inner_w);
+                if x1 > x0 {
+                    c.fill(R::new(x0, text_y, x1 - x0, 20.25), t.brand_bg);
+                }
+            }
             self.text.draw(c, text_x + shift, text_y, &visible, &style);
         }
         if self.search_focus && self.caret_on() {
@@ -4335,6 +4465,7 @@ impl Ui {
                 f.focus == Some(i),
                 &value.text,
                 Some(value.caret),
+                value.selection(),
                 "",
                 t.ink,
             );
@@ -4481,6 +4612,7 @@ impl Ui {
         focused: bool,
         text: &str,
         caret: Option<usize>,
+        selection: Option<(usize, usize)>,
         placeholder: &str,
         color: Color,
     ) {
@@ -4507,6 +4639,25 @@ impl Ui {
             let inner_w = (r.w - 26.0).max(0.0);
             let (visible, shift, rel) = self.hscroll_window(text, caret, &style, c.scale, inner_w);
             caret_rel = rel;
+            if let Some((s, e)) = selection {
+                // Screen x of a prefix width: x + w - offset, with
+                // offset = prefix_w(caret) - caret_rel (same derivation
+                // as click_caret_single).
+                let caret_w = caret.map_or(0.0, |ci| {
+                    let pre: String = text.chars().take(ci).collect();
+                    self.text.measure(&pre, &style, c.scale).width
+                });
+                let offset = (caret_w - rel).max(0.0);
+                let mut w_of = |n: usize| {
+                    let pre: String = text.chars().take(n).collect();
+                    self.text.measure(&pre, &style, c.scale).width
+                };
+                let x0 = (x + w_of(s) - offset).max(x);
+                let x1 = (x + w_of(e) - offset).min(x + inner_w);
+                if x1 > x0 {
+                    c.fill(R::new(x0, top, x1 - x0, 21.0), t.brand_bg);
+                }
+            }
             self.text.draw(c, x + shift, top, &visible, &style);
         }
         if caret.is_some() && focused && self.caret_on() {
@@ -4643,6 +4794,7 @@ impl Ui {
         focused: bool,
         text: &str,
         caret: Option<usize>,
+        selection: Option<(usize, usize)>,
         placeholder: &str,
         color: Color,
     ) {
@@ -4666,6 +4818,43 @@ impl Ui {
             let ph = sans_control(14.0, Weight::NORMAL, t.faint).line_height(1.5);
             self.text.draw(c, x, top, placeholder, &ph);
         } else {
+            // Selection highlight: one rect per visual row segment of the
+            // selected range (same segmentation as the caret painter).
+            if let Some((sel_s, sel_e)) = selection {
+                let lh = 21.0f32;
+                let chars: Vec<char> = text.chars().collect();
+                let total_rows =
+                    (self.text.measure(text, &style, c.scale).height / lh).round() as usize;
+                let mut plain = style;
+                plain.wrap = false;
+                plain.max_width = None;
+                for row in 0..total_rows.max(1) {
+                    let lo =
+                        self.prefix_fitting_height(&chars, &style, c.scale, row as f32 * lh + 0.5);
+                    let mut seg_s = lo;
+                    if seg_s < chars.len() && chars[seg_s] == '\n' {
+                        seg_s += 1;
+                    }
+                    let seg_e = self.prefix_fitting_height(
+                        &chars,
+                        &style,
+                        c.scale,
+                        (row + 1) as f32 * lh + 0.5,
+                    );
+                    let a = sel_s.max(seg_s);
+                    let b = sel_e.min(seg_e);
+                    if b > a {
+                        let seg_a: String = chars[seg_s..a].iter().collect();
+                        let wa = self.text.measure(&seg_a, &plain, c.scale).width;
+                        let seg_b: String = chars[seg_s..b].iter().collect();
+                        let wb = self.text.measure(&seg_b, &plain, c.scale).width;
+                        c.fill(
+                            R::new(x + wa, top + row as f32 * lh, wb - wa, lh),
+                            t.brand_bg,
+                        );
+                    }
+                }
+            }
             self.text.draw(c, x, top, text, &style);
         }
         if focused && self.caret_on() {
@@ -4990,6 +5179,7 @@ impl Ui {
             focus == Some(0),
             &dlg.title.text,
             Some(dlg.title.caret),
+            dlg.title.selection(),
             "Title",
             t.faint,
         );
@@ -4999,6 +5189,7 @@ impl Ui {
             focus == Some(1),
             &dlg.desc.text,
             Some(dlg.desc.caret),
+            dlg.desc.selection(),
             "Description (optional)",
             t.faint,
         );
@@ -5026,6 +5217,7 @@ impl Ui {
             focus == Some(2),
             &dlg.date.text,
             Some(dlg.date.caret),
+            dlg.date.selection(),
             "mm/dd/yyyy",
             t.faint,
         );
@@ -5049,6 +5241,7 @@ impl Ui {
             focus == Some(3),
             &dlg.tags.text,
             Some(dlg.tags.caret),
+            dlg.tags.selection(),
             "Tags (work, home)",
             t.faint,
         );

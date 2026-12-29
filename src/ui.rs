@@ -3246,7 +3246,18 @@ impl Ui {
         if repeating {
             items.push((ChipKind::Repeat, repeat_label(&r), false, true));
         }
-        items.push((ChipKind::Sound, r.sound.clone(), false, true));
+        items.push((
+            ChipKind::Sound,
+            match r.sound.strip_prefix("custom:") {
+                Some(p) => std::path::Path::new(p)
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| r.sound.clone()),
+                None => r.sound.clone(),
+            },
+            false,
+            true,
+        ));
         for tag in &r.tags {
             items.push((ChipKind::Tag, format!("#{tag}"), true, false));
         }

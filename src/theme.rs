@@ -71,11 +71,11 @@ impl Theme {
     pub fn dark() -> Theme {
         Theme {
             dark: true,
-            bg: rgb(0x000000),
-            surface: rgb(0x08080a),
-            raise: rgb(0x101012),
-            panel_top: rgb(0x121214),
-            panel_bottom: rgb(0x08080a),
+            bg: rgb(0x0b0b0d),
+            surface: rgb(0x101214),
+            raise: rgb(0x17191c),
+            panel_top: rgb(0x1b1e21),
+            panel_bottom: rgb(0x101214),
             surface_fade: rgba(16, 16, 19, 0.97),
             hover: rgba(255, 255, 255, 0.045),
             select: rgba(255, 255, 255, 0.075),
@@ -83,14 +83,14 @@ impl Theme {
             line_strong: rgba(255, 255, 255, 0.16),
             ink: rgb(0xf0f0f0),
             muted: rgb(0xa1a4a5),
-            faint: rgb(0x74777a),
+            faint: rgb(0x84878a),
             btn_bg: rgb(0xf5f5f5),
             btn_fg: rgb(0x0a0a0a),
             btn_hover: rgb(0xdedede),
-            brand: rgb(0x2f7cf6),
+            brand: rgb(0x2563c9),
             brand_hi: rgb(0x3fb6f7),
-            brand_bg: rgba(47, 124, 246, 0.14),
-            brand_line: rgba(70, 140, 255, 0.3),
+            brand_bg: rgba(37, 99, 201, 0.14),
+            brand_line: rgba(37, 99, 201, 0.3),
             blue: rgb(0x8fb9ff),
             green: rgb(0x8ae0b0),
             red: rgb(0xff8f93),
@@ -99,8 +99,8 @@ impl Theme {
             green_bg: rgba(90, 220, 150, 0.11),
             red_bg: rgba(255, 110, 115, 0.12),
             amber_bg: rgba(240, 190, 110, 0.12),
-            ring: rgba(96, 165, 250, 0.62),
-            focus_soft: rgba(47, 124, 246, 0.16),
+            ring: rgb(0x5b9cff),
+            focus_soft: rgba(37, 99, 201, 0.16),
         }
     }
 
@@ -127,19 +127,19 @@ impl Theme {
             btn_bg: rgb(0x0a0a0a),
             btn_fg: rgb(0xffffff),
             btn_hover: rgb(0x2a2a2a),
-            brand: rgb(0x2563eb),
+            brand: rgb(0x1d4ed8),
             brand_hi: rgb(0x0ea5e9),
             brand_bg: rgba(37, 99, 235, 0.1),
             brand_line: rgba(37, 99, 235, 0.28),
             blue: rgb(0x1e40af),
-            green: rgb(0x157a4d),
+            green: rgb(0x10653c),
             red: rgb(0x991b1b),
-            amber: rgb(0x8a5d00),
+            amber: rgb(0x7a4d00),
             blue_bg: rgba(37, 99, 235, 0.09),
             green_bg: rgba(21, 122, 77, 0.09),
             red_bg: rgba(198, 40, 40, 0.08),
             amber_bg: rgba(160, 110, 10, 0.1),
-            ring: rgba(37, 99, 235, 0.55),
+            ring: rgb(0x1d4ed8),
             focus_soft: rgba(37, 99, 235, 0.22),
         }
     }
@@ -172,14 +172,14 @@ impl Theme {
 
     /// Opaque floating surface (date picker, dropdown menu).
     pub fn popover(&self) -> Color {
-        self.duo(rgb(0x101012), self.panel_top)
+        self.duo(rgb(0x1b1e21), self.panel_top)
     }
 
     /// `.card.selected` gradient. The reference hardcodes dark stops; in light
     /// mode use a raised panel so the selected row is still legible.
     pub fn card_select(&self) -> (Color, Color) {
         self.duo(
-            (rgb(0x16161a), rgb(0x0a0a0c)),
+            (rgb(0x1e2124), rgb(0x101214)),
             (rgb(0xf1f1f3), rgb(0xe2e3e3)),
         )
     }
@@ -189,7 +189,7 @@ impl Theme {
     /// tokens there instead.
     pub fn dialog_grad(&self) -> (Color, Color) {
         self.duo(
-            (rgb(0x131316), rgb(0x08080a)),
+            (rgb(0x1b1e21), rgb(0x101214)),
             (self.panel_top, self.panel_bottom),
         )
     }
@@ -197,7 +197,7 @@ impl Theme {
     /// Popup notification card gradient.
     pub fn toast_grad(&self) -> (Color, Color) {
         self.duo(
-            (rgba(24, 24, 27, 0.97), rgba(10, 10, 12, 0.98)),
+            (rgba(27, 30, 33, 0.97), rgba(16, 18, 20, 0.98)),
             (rgba(255, 255, 255, 0.985), rgba(246, 246, 248, 0.99)),
         )
     }
@@ -205,7 +205,7 @@ impl Theme {
     /// In-window toast banner gradient.
     pub fn toast_banner(&self) -> (Color, Color) {
         self.duo(
-            (rgba(28, 28, 31, 0.96), rgba(12, 12, 14, 0.97)),
+            (rgba(30, 33, 36, 0.96), rgba(16, 18, 20, 0.97)),
             (rgba(255, 255, 255, 0.98), rgba(244, 244, 246, 0.99)),
         )
     }

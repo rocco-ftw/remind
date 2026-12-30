@@ -107,18 +107,45 @@ thread_local! {
     static PLAYBACK: RefCell<Option<(OutputStream, Sink)>> = const { RefCell::new(None) };
 }
 
+/// Hard limits for custom sound files. Decoding runs on the UI thread,
+/// so an unbounded file would freeze the window and balloon memory
+/// (a 500MB WAV is ~GBs as f32 samples). Files over the size cap are
+/// refused outright (chimes fallback); decoding stops at the duration
+/// cap so a long file costs at most ~60s of samples.
+const MAX_SOUND_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_SOUND_SECS: usize = 60;
+
+/// Sample budget at SR for the duration cap.
+fn sample_budget() -> usize {
+    MAX_SOUND_SECS * SR as usize
+}
+
 /// Loads an MP3 file with minimp3. Symphonia's MP3 decoder returns zero
 /// samples on files with broken Xing headers, so MP3 goes through here.
 fn load_mp3(path: &str) -> Option<Vec<f32>> {
+    let meta = std::fs::metadata(Path::new(path)).ok()?;
+    if meta.len() > MAX_SOUND_BYTES {
+        log::warn!(
+            "custom sound '{path}' too large ({} bytes); playing chimes",
+            meta.len()
+        );
+        return None;
+    }
     let data = std::fs::read(Path::new(path)).ok()?;
     let mut decoder = minimp3::Decoder::new(&data[..]);
     let mut raw: Vec<f32> = Vec::new();
     let mut rate = 0u32;
     let mut channels = 1usize;
     while let Ok(frame) = decoder.next_frame() {
-        rate = frame.sample_rate.max(0) as u32;
-        channels = frame.channels.max(1);
+        if rate == 0 {
+            rate = frame.sample_rate.max(0) as u32;
+            channels = frame.channels.max(1);
+        }
         raw.extend(frame.data.iter().map(|s| *s as f32 / 32768.0));
+        // Stop at the duration cap instead of decoding the whole file.
+        if rate > 0 && raw.len() >= sample_budget() * channels * rate.div_ceil(SR) as usize {
+            break;
+        }
     }
     if raw.is_empty() || rate == 0 {
         return None;
@@ -165,15 +192,31 @@ fn load_custom(path: &str) -> Option<Vec<f32>> {
 }
 
 fn load_via_rodio(path: &str) -> Option<Vec<f32>> {
+    let meta = std::fs::metadata(Path::new(path)).ok()?;
+    if meta.len() > MAX_SOUND_BYTES {
+        log::warn!(
+            "custom sound '{path}' too large ({} bytes); playing chimes",
+            meta.len()
+        );
+        return None;
+    }
     let file = std::fs::File::open(Path::new(path)).ok()?;
     let decoder = Decoder::new(BufReader::new(file)).ok()?;
     let channels = decoder.channels().max(1) as usize;
     let in_rate = decoder.sample_rate();
+    if in_rate == 0 {
+        return None;
+    }
+    // Stop at the duration cap instead of decoding the whole file.
+    let cap = sample_budget() * channels * (in_rate as usize).div_ceil(SR as usize);
     let mut out: Vec<f32> = Vec::new();
     for s in decoder.convert_samples::<f32>() {
         out.push(s);
+        if out.len() >= cap {
+            break;
+        }
     }
-    if out.is_empty() || in_rate == 0 {
+    if out.is_empty() {
         return None;
     }
     Some(downmix_resample(out, channels, in_rate))

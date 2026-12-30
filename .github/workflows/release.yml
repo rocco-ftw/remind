@@ -16,8 +16,15 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
+      # Gate the release: a tag must never ship untested or unformatted
+      # code, and the lockfile is enforced so the build is reproducible.
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --release --locked
       - name: Checksums
         shell: pwsh
         run: |

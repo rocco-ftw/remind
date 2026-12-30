@@ -298,13 +298,21 @@ impl Db {
             if r.repeat_month_day.is_some_and(|d| !(1..=31).contains(&d)) {
                 r.repeat_month_day = None;
             }
-            // Repeat modes are exclusive; keep the first one set.
+            // Repeat modes are exclusive; keep the first one set
+            // (monthly, then weekdays, then interval — matching the
+            // priority `complete()` uses, so nothing is silently dead).
             if r.repeat_month_day.is_some() && !r.repeat_days.is_empty() {
                 r.repeat_days.clear();
             }
             if r.repeat_month_day.is_some() && r.repeat_secs.is_some() {
                 r.repeat_secs = None;
             }
+            if !r.repeat_days.is_empty() && r.repeat_secs.is_some() {
+                r.repeat_secs = None;
+            }
+            // Normalize tags the same way the dialog does, so imported or
+            // hand-edited tags like " Work ", "WORK", "#Work" dedupe to one.
+            r.tags = normalize_tags(r.tags.clone());
             if let Some(s) = r.repeat_secs {
                 if s <= 0 || s > MAX_SECS {
                     r.repeat_secs = None;
@@ -431,12 +439,13 @@ pub fn validate_message(m: &str) -> Result<String> {
     Ok(t.to_string())
 }
 
-/// Splits on commas, trims, strips leading '#', lowercases, dedupes.
+/// Splits on commas, trims, strips leading '#', trims again (so
+/// `"# work"` becomes `work`), lowercases, dedupes.
 pub fn normalize_tags(raw: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for item in raw {
         for t in item.split(',') {
-            let t = t.trim().trim_start_matches('#').to_lowercase();
+            let t = t.trim().trim_start_matches('#').trim().to_lowercase();
             if !t.is_empty() && !out.contains(&t) {
                 out.push(t);
             }

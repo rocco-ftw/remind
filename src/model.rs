@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use anyhow::{anyhow, bail, Result};
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone};
+use chrono::{DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::timeparse::MAX_SECS;
@@ -46,6 +46,31 @@ pub struct Reminder {
     pub snooze_secs: i64,
 }
 
+/// Resolves a local date+time, shifting forward out of a spring-forward
+/// DST gap (02:30 on the gap day becomes 03:30) instead of skipping the
+/// slot. Ambiguous (fall-back overlap) times use the first occurrence.
+fn resolve_local(date: NaiveDate, time: NaiveTime) -> Option<DateTime<Local>> {
+    let naive = date.and_time(time);
+    match Local.from_local_datetime(&naive) {
+        LocalResult::Single(c) | LocalResult::Ambiguous(c, _) => Some(c),
+        LocalResult::None => {
+            // Gap: step the naive datetime forward in 30-minute increments
+            // (max 3h) until it resolves, so the slot still fires that day.
+            let mut naive = date.and_time(time);
+            for _ in 0..6 {
+                naive = naive.checked_add_signed(Duration::minutes(30))?;
+                let d = naive.date();
+                let t = naive.time();
+                match Local.from_local_datetime(&d.and_time(t)) {
+                    LocalResult::Single(c) | LocalResult::Ambiguous(c, _) => return Some(c),
+                    LocalResult::None => {}
+                }
+            }
+            None
+        }
+    }
+}
+
 /// First occurrence strictly after `after` on day-of-month `dom` (1..=31) at
 /// `time`, searching from the date of `start`. Months that lack `dom` (for
 /// example day 31 in February) are skipped — the dialog only offers the
@@ -61,7 +86,7 @@ pub fn next_on_month_day(
     let mut month = first.month();
     for _ in 0..14 {
         if let Some(date) = NaiveDate::from_ymd_opt(year, month, dom as u32) {
-            if let Some(c) = Local.from_local_datetime(&date.and_time(time)).earliest() {
+            if let Some(c) = resolve_local(date, time) {
                 if c > after {
                     return Some(c);
                 }
@@ -85,9 +110,9 @@ pub fn next_on_days(
         let d = first + Duration::days(i);
         let wd = d.weekday().num_days_from_sunday() as u8;
         if days.contains(&wd) {
-            // earliest(): ambiguous (DST overlap) times use the first
-            // occurrence; only a gap (None) is skipped.
-            if let Some(c) = Local.from_local_datetime(&d.and_time(time)).earliest() {
+            // Gap times shift forward out of the DST gap (see resolve_local)
+            // instead of skipping the whole week.
+            if let Some(c) = resolve_local(d, time) {
                 if c > after {
                     return Some(c);
                 }
@@ -175,8 +200,19 @@ impl Reminder {
             Some(s) if s > 0 => {
                 let behind = (now - self.due).num_seconds().max(0);
                 let steps = behind / s + 1;
-                let next = Duration::try_seconds(s.saturating_mul(steps))
-                    .and_then(|d| self.due.checked_add_signed(d));
+                // Day-multiple intervals reschedule by wall-clock date so
+                // 09:00 stays 09:00 across DST (like weekly/monthly);
+                // raw seconds would drift by an hour after a transition.
+                let next = if s % 86_400 == 0 {
+                    let days = (s / 86_400).saturating_mul(steps);
+                    self.due
+                        .date_naive()
+                        .checked_add_signed(Duration::days(days))
+                        .and_then(|d| resolve_local(d, self.due.time()))
+                } else {
+                    Duration::try_seconds(s.saturating_mul(steps))
+                        .and_then(|d| self.due.checked_add_signed(d))
+                };
                 match next {
                     Some(n) => {
                         self.due = n;

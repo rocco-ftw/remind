@@ -2012,9 +2012,9 @@ fn init_log(level: &str) {
     let _ = builder.try_init();
 }
 
-/// Single-instance guard: a named mutex held for the process lifetime.
-/// A second launch signals the first instance (nothing to do — the data
-/// was safe, but a second window + tray icon is confusing) and exits.
+// Single-instance guard: a named mutex held for the process lifetime.
+// A second launch exits quietly instead of opening a duplicate window
+// and tray icon.
 #[link(name = "kernel32")]
 extern "system" {
     fn CreateMutexW(

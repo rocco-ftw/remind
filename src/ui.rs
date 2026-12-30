@@ -3386,6 +3386,13 @@ impl Ui {
                 .line_height(1.55)
                 .wrap(true)
                 .max_width(cw - 26.0);
+            // Clamp to 4 lines so a long description cannot make a giant
+            // card (toasts clamp to 2; cards now clamp too).
+            let text = if none {
+                text
+            } else {
+                self.clamp_lines(&text, &style, 4, scale)
+            };
             let m = self.text.measure(&text, &style, scale);
             let th = m.height.max(20.15);
             let h = th + 22.0;

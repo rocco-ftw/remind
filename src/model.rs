@@ -291,7 +291,8 @@ impl Db {
     pub fn sanitize(&mut self) {
         self.reminders.retain(|r| !r.message.trim().is_empty());
         for r in &mut self.reminders {
-            r.message = r.message.trim().to_string();
+            r.message = r.message.trim().chars().take(MAX_MESSAGE_CHARS).collect();
+            r.description = validate_description(&r.description);
             r.repeat_days.retain(|d| *d <= 6);
             r.repeat_days.sort_unstable();
             r.repeat_days.dedup();
@@ -395,7 +396,7 @@ impl Db {
             created: Some(now),
             tags: n.tags,
             snoozed_count: 0,
-            description: n.description.trim().to_string(),
+            description: validate_description(&n.description),
             repeat_days,
             repeat_month_day: n.repeat_month_day,
             sound: n.sound,
@@ -431,12 +432,30 @@ impl Db {
     }
 }
 
+/// Hard caps so a pasted/imported mega-text cannot make a 4,000px card
+/// or blow up layout/shaping work. Generous: well above any real reminder.
+pub const MAX_MESSAGE_CHARS: usize = 500;
+pub const MAX_DESCRIPTION_CHARS: usize = 5_000;
+
 pub fn validate_message(m: &str) -> Result<String> {
     let t = m.trim();
     if t.is_empty() {
         bail!("message must not be empty");
     }
+    if t.chars().count() > MAX_MESSAGE_CHARS {
+        bail!("title is too long (max {MAX_MESSAGE_CHARS} characters)");
+    }
     Ok(t.to_string())
+}
+
+/// Trims and caps a description at MAX_DESCRIPTION_CHARS.
+pub fn validate_description(d: &str) -> String {
+    let t = d.trim();
+    if t.chars().count() <= MAX_DESCRIPTION_CHARS {
+        t.to_string()
+    } else {
+        t.chars().take(MAX_DESCRIPTION_CHARS).collect()
+    }
 }
 
 /// Splits on commas, trims, strips leading '#', trims again (so

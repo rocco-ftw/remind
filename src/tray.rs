@@ -155,9 +155,11 @@ pub fn reinstall() -> bool {
 pub fn install(hwnd: isize) -> bool {
     // Idempotent: subclassing twice would store our own `wndproc` as the
     // previous proc and recurse. Once a window is installed, just report
-    // whether its tray icon is live.
+    // (or recover) whether its tray icon is live.
     if MAIN_HWND.load(Ordering::SeqCst) != 0 {
-        return enabled();
+        // Already subclassed: a first NIM_ADD may have failed (Explorer
+        // busy at login). Retry the add instead of reporting dead forever.
+        return enabled() || reinstall();
     }
     unsafe {
         let created = wide("TaskbarCreated");
@@ -175,7 +177,18 @@ pub fn install(hwnd: isize) -> bool {
         PREV_PROC.store(prev, Ordering::SeqCst);
         MAIN_HWND.store(hwnd, Ordering::SeqCst);
     }
-    reinstall()
+    // NIM_ADD can fail transiently at login (Explorer not ready yet).
+    // Retry a few times with a short pause before giving up for good;
+    // the caller also retries on TaskbarCreated and via install().
+    for attempt in 0..3 {
+        if reinstall() {
+            return true;
+        }
+        if attempt < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+    false
 }
 
 /// Removes the icon before the process exits.

@@ -65,8 +65,21 @@ impl Config {
         if !path.exists() {
             return Ok(Config::default());
         }
-        let text = fs::read_to_string(path)
-            .with_context(|| format!("cannot read config {}", path.display()))?;
+        let text = match fs::read_to_string(path) {
+            Ok(t) => t,
+            // Invalid UTF-8: salvage to defaults with a warning, matching
+            // the per-field salvage below, instead of failing every load.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                log::warn!(
+                    "config {} is not valid UTF-8; using defaults",
+                    path.display()
+                );
+                return Ok(Config::default());
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("cannot read config {}", path.display()));
+            }
+        };
         let mut cfg: Config = match toml::from_str(&text) {
             Ok(c) => c,
             Err(e) => {
@@ -108,7 +121,11 @@ impl Config {
                     }
                     if let Some(v) = t.get("notification_timeout_secs") {
                         match v.as_integer() {
-                            Some(i) if i >= 0 => c.notification_timeout_secs = i as u32,
+                            // Range-check before the cast: 4294967297 must
+                            // not wrap to a 1-second timeout via `as u32`.
+                            Some(i) if (0..=u32::MAX as i64).contains(&i) => {
+                                c.notification_timeout_secs = i as u32
+                            }
                             _ => log::warn!(
                                 "config key 'notification_timeout_secs' has wrong type/value; using {}",
                                 c.notification_timeout_secs

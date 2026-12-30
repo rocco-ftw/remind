@@ -69,8 +69,17 @@ impl Store {
         if !self.path.exists() {
             return Ok(Db::default());
         }
-        let text = fs::read_to_string(&self.path)
-            .with_context(|| format!("cannot read {}", self.path.display()))?;
+        let text = match fs::read_to_string(&self.path) {
+            Ok(t) => t,
+            // Invalid UTF-8 is corruption too: move aside and start empty,
+            // like unparsable JSON, instead of erroring on every load.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return self.move_corrupt_aside("data file is not valid UTF-8");
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("cannot read {}", self.path.display()))
+            }
+        };
         if text.trim().is_empty() {
             return self.move_corrupt_aside("data file was empty");
         }
@@ -377,6 +386,23 @@ mod tests {
             .read(|db| Ok(db.reminders[0].message.clone()))
             .unwrap();
         assert_eq!(msg, "new");
+    }
+
+    #[test]
+    fn invalid_utf8_is_moved_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("r.json");
+        let mut bytes = b"{\"version\":1,\"reminders\":[]}".to_vec();
+        bytes.push(0xff);
+        fs::write(&p, &bytes).unwrap();
+        let store = Store::new(p.clone());
+        // Must not error forever: salvage path moves it aside, empty Db.
+        let n = store.read(|db| Ok(db.reminders.len())).unwrap();
+        assert_eq!(n, 0);
+        assert!(store.take_notice().is_some());
+        // Second load works (file is gone now, fresh empty store).
+        let n2 = store.read(|db| Ok(db.reminders.len())).unwrap();
+        assert_eq!(n2, 0);
     }
 
     #[test]

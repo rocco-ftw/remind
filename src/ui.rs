@@ -461,8 +461,47 @@ pub struct Clipboard<'a> {
     pub set: &'a mut dyn FnMut(&str),
 }
 
+/// What a paste into this field is allowed to contain.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PasteKind {
+    /// Single-line text: control chars become spaces.
+    Line,
+    /// Multiline text (description): newlines kept, other controls dropped.
+    Text,
+    /// Digits only (poll interval).
+    Digits,
+    /// Digits and ':' (time fields).
+    Time,
+    /// Digits, '-' and '/' (date field).
+    Date,
+}
+
+fn sanitize_paste(s: &str, kind: PasteKind) -> String {
+    match kind {
+        PasteKind::Line => s
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect(),
+        PasteKind::Text => s
+            .chars()
+            .filter(|c| !c.is_control() || *c == '\n')
+            .collect(),
+        PasteKind::Digits => s.chars().filter(|c| c.is_ascii_digit()).collect(),
+        PasteKind::Time => s
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == ':')
+            .collect(),
+        PasteKind::Date => s
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == '-' || *c == '/')
+            .collect(),
+    }
+}
+
 /// Applies one editing key to a buffer. Returns false for keys it ignores.
-fn edit_input(input: &mut Input, key: Key, clip: &mut Clipboard) -> bool {
+/// `paste_kind` sanitizes clipboard text so a paste cannot inject
+/// newlines/tabs into single-line fields or non-digits into numeric ones.
+fn edit_input(input: &mut Input, key: Key, clip: &mut Clipboard, paste_kind: PasteKind) -> bool {
     match key {
         Key::Char(c) if !c.is_control() => input.insert(c),
         Key::Backspace => input.backspace(),
@@ -487,7 +526,7 @@ fn edit_input(input: &mut Input, key: Key, clip: &mut Clipboard) -> bool {
         }
         Key::Paste => {
             if let Some(s) = (clip.get)() {
-                input.insert_str(&s);
+                input.insert_str(&sanitize_paste(&s, paste_kind));
             }
         }
         _ => return false,
@@ -2038,7 +2077,12 @@ impl Ui {
                         }
                     }
                 }
-                edit_input(input, key, clip);
+                let kind = match i {
+                    1 => PasteKind::Text,
+                    2 => PasteKind::Date,
+                    _ => PasteKind::Line,
+                };
+                edit_input(input, key, clip, kind);
             }
             return None;
         }
@@ -2081,7 +2125,12 @@ impl Ui {
                                 }
                             }
                         }
-                        edit_input(input, key, clip);
+                        let kind = match i {
+                            2 => PasteKind::Digits,
+                            3 | 4 => PasteKind::Time,
+                            _ => PasteKind::Line,
+                        };
+                        edit_input(input, key, clip, kind);
                     }
                 }
             }
@@ -2092,7 +2141,7 @@ impl Ui {
             match key {
                 Key::Escape | Key::Enter | Key::Tab => self.search_focus = false,
                 _ => {
-                    edit_input(&mut self.search, key, clip);
+                    edit_input(&mut self.search, key, clip, PasteKind::Line);
                 }
             }
         }

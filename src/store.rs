@@ -197,15 +197,31 @@ impl Store {
     }
 
     /// Writes the current store as pretty JSON to `dest` (export/backup).
+    /// Atomic via temp file + rename, like `save`: a crash mid-export or
+    /// exporting onto the live data path can never truncate the target.
     pub fn export_to(&self, dest: &std::path::Path) -> Result<()> {
         let json =
             self.read(|db| serde_json::to_string_pretty(db).context("cannot serialize data"))?;
-        let mut f =
-            File::create(dest).with_context(|| format!("cannot create {}", dest.display()))?;
-        f.write_all(json.as_bytes())
-            .with_context(|| format!("cannot write {}", dest.display()))?;
-        f.sync_all().context("cannot flush backup file")?;
-        Ok(())
+        if let Some(parent) = dest.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("cannot create dir {}", parent.display()))?;
+            }
+        }
+        let tmp = dest.with_extension("tmp");
+        let result = (|| {
+            let mut f =
+                File::create(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+            f.write_all(json.as_bytes())
+                .with_context(|| format!("cannot write {}", tmp.display()))?;
+            f.sync_all().context("cannot flush backup file")?;
+            drop(f);
+            fs::rename(&tmp, dest).with_context(|| format!("cannot replace {}", dest.display()))
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        result
     }
 
     /// Replaces the store with the backup at `src_path`. The previous

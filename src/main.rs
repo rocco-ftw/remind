@@ -82,6 +82,10 @@ struct App {
     surface_size: (u32, u32),
     frames: FrameStats,
     toasts: Vec<ToastWin>,
+    /// Reminder id whose sound is currently playing (0 = none / adhoc).
+    /// Only that toast's close stops the sound; dismissing another toast
+    /// must not silence it.
+    sound_owner: u64,
     toast_queue: Arc<Mutex<Vec<Reminder>>>,
     /// Whether the busy-slots warning already fired for this busy episode.
     toast_busy_logged: bool,
@@ -265,6 +269,7 @@ impl App {
             toasts: Vec::new(),
             toast_queue,
             toast_busy_logged: false,
+            sound_owner: 0,
             tray_retry_at: None,
         }
     }
@@ -413,7 +418,14 @@ impl App {
                 break;
             }
             let candidate = pending_coalesced[idx].clone();
+            let placed_id = candidate.id;
             if self.open_toast(event_loop, candidate) {
+                // Each firing's sound already played (SoundNotifier) and
+                // superseded the previous one; the newest placed toast
+                // owns the currently playing sound.
+                if placed_id != 0 {
+                    self.sound_owner = placed_id;
+                }
                 self.toast_busy_logged = false;
                 idx += 1;
             } else {
@@ -631,8 +643,13 @@ impl App {
     /// Starts the fade/slide-out; `about_to_wait` removes the window once the
     /// animation has played. The reminder itself is updated by the caller.
     fn begin_toast_close(&mut self, i: usize) {
-        // Stop the reminder sound with the popup, whatever started it.
-        crate::sound::stop();
+        // Stop the sound only if THIS toast owns it; dismissing an older
+        // toast must not silence the sound of a newer one still open.
+        let owner_id = self.toasts[i].reminder.id;
+        if owner_id != 0 && self.sound_owner == owner_id {
+            crate::sound::stop();
+            self.sound_owner = 0;
+        }
         let t = &mut self.toasts[i];
         if t.closing.is_some() {
             return;

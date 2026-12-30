@@ -2012,11 +2012,52 @@ fn init_log(level: &str) {
     let _ = builder.try_init();
 }
 
+/// Single-instance guard: a named mutex held for the process lifetime.
+/// A second launch signals the first instance (nothing to do — the data
+/// was safe, but a second window + tray icon is confusing) and exits.
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateMutexW(
+        attributes: *const std::ffi::c_void,
+        initial_owner: i32,
+        name: *const u16,
+    ) -> isize;
+    fn GetLastError() -> u32;
+    fn CloseHandle(handle: isize) -> i32;
+}
+
+const ERROR_ALREADY_EXISTS: u32 = 183;
+
+fn claim_single_instance() -> Option<isize> {
+    let name: Vec<u16> = "RemindSingleInstance\0".encode_utf16().collect();
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    if handle == 0 {
+        // Could not create the mutex: run anyway rather than refusing to start.
+        return None;
+    }
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe {
+            CloseHandle(handle);
+        }
+        return None;
+    }
+    Some(handle)
+}
+
 fn main() {
+    let Some(instance_handle) = claim_single_instance() else {
+        // Another instance is already running (or mutex creation failed
+        // and returned a handle we closed above). Exit quietly.
+        eprintln!("Remind is already running");
+        return;
+    };
     let event_loop = EventLoop::new().expect("event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = App::new();
     if let Err(e) = event_loop.run_app(&mut app) {
         log::error!("event loop failed: {e}");
+    }
+    unsafe {
+        CloseHandle(instance_handle);
     }
 }

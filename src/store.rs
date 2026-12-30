@@ -203,14 +203,39 @@ impl Store {
     /// store is kept aside as `<name>.pre-import-<timestamp>` first, and
     /// the import file goes through the same load/salvage rules as the
     /// live store (a future-version file is refused untouched).
+    ///
+    /// A missing, empty or corrupt import is REFUSED: `load()` returns an
+    /// empty Db in all three cases, so importing one would silently wipe
+    /// the live store. The backup is also parsed under the live lock, so
+    /// a concurrent writer cannot be overwritten mid-import.
     pub fn import_from(&self, src_path: &std::path::Path) -> Result<usize> {
-        // Parse + salvage via a throwaway store over the import file.
+        // Hold the live lock for the whole import: validate, parse, set
+        // the live file aside, and save, with no window for a concurrent
+        // writer to be overwritten.
+        let _lock = self.open_lock()?;
+        if !src_path.exists() {
+            bail!("backup file {} does not exist", src_path.display());
+        }
+        let text = fs::read_to_string(src_path)
+            .with_context(|| format!("cannot read backup {}", src_path.display()))?
+            .trim()
+            .to_string();
+        if text.is_empty() {
+            bail!("backup file {} is empty", src_path.display());
+        }
+        // Parse + salvage via a throwaway store over the import file. The
+        // throwaway's load moves a corrupt file aside and returns an empty
+        // Db; detect that (file gone after load) and refuse. A valid
+        // backup with zero reminders stays in place and is legitimate.
         let other = Store::new(src_path.to_path_buf());
         let imported = other.load()?;
+        if !src_path.exists() {
+            bail!(
+                "backup file {} is corrupt and cannot be imported",
+                src_path.display()
+            );
+        }
         let count = imported.reminders.len();
-        // load() may have moved a corrupt import aside; if the file is
-        // gone now, its parsed Db is still the salvaged result.
-        let _lock = self.open_lock()?;
         if self.path.exists() {
             let ts = Local::now().format("%Y%m%d%H%M%S");
             let keep = self.path.with_extension(format!("pre-import-{ts}.json"));
@@ -297,6 +322,61 @@ mod tests {
         assert_eq!(v, 1);
         assert_eq!(next, 3);
         assert!(has_created);
+    }
+
+    #[test]
+    fn import_refuses_missing_empty_and_corrupt() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("r.json");
+        fs::write(
+            &live,
+            r#"{"version":1,"next_id":1,"reminders":[{"id":1,"message":"keep me","due":"2030-01-01T10:00:00+00:00"}]}"#,
+        )
+        .unwrap();
+        let store = Store::new(live.clone());
+
+        // Missing backup.
+        assert!(store.import_from(&dir.path().join("nope.json")).is_err());
+        // Empty backup.
+        let empty = dir.path().join("empty.json");
+        fs::write(&empty, "").unwrap();
+        assert!(store.import_from(&empty).is_err());
+        // Corrupt backup.
+        let corrupt = dir.path().join("bad.json");
+        fs::write(&corrupt, "{not json").unwrap();
+        assert!(store.import_from(&corrupt).is_err());
+
+        // Live data untouched: still exactly the one reminder.
+        let n = store.read(|db| Ok(db.reminders.len())).unwrap();
+        assert_eq!(n, 1);
+        let msg = store
+            .read(|db| Ok(db.reminders[0].message.clone()))
+            .unwrap();
+        assert_eq!(msg, "keep me");
+    }
+
+    #[test]
+    fn import_valid_backup_replaces_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("r.json");
+        fs::write(
+            &live,
+            r#"{"version":1,"next_id":1,"reminders":[{"id":1,"message":"old","due":"2030-01-01T10:00:00+00:00"}]}"#,
+        )
+        .unwrap();
+        let backup = dir.path().join("backup.json");
+        fs::write(
+            &backup,
+            r#"{"version":1,"next_id":3,"reminders":[{"id":2,"message":"new","due":"2030-02-02T10:00:00+00:00"}]}"#,
+        )
+        .unwrap();
+        let store = Store::new(live);
+        let count = store.import_from(&backup).unwrap();
+        assert_eq!(count, 1);
+        let msg = store
+            .read(|db| Ok(db.reminders[0].message.clone()))
+            .unwrap();
+        assert_eq!(msg, "new");
     }
 
     #[test]

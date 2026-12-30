@@ -213,10 +213,17 @@ impl App {
     fn new() -> App {
         let store = crate::store::default_data_path().ok().map(Store::new);
         let cfg_path = crate::config::Config::resolve_path(None).ok();
-        let cfg = cfg_path
-            .as_ref()
-            .and_then(|p| crate::config::Config::load(p).ok())
-            .unwrap_or_default();
+        let cfg = match cfg_path.as_ref().map(|p| crate::config::Config::load(p)) {
+            Some(Ok(c)) => c,
+            Some(Err(e)) => {
+                // Load errors must be visible, not silently defaulted.
+                // (Logging starts just below.)
+                eprintln!("warning: cannot load config: {e:#}");
+                log::warn!("cannot load config: {e:#}");
+                crate::config::Config::default()
+            }
+            None => crate::config::Config::default(),
+        };
         init_log(&cfg.log_level);
         let default_time = cfg
             .default_time_of_day()

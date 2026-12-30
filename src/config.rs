@@ -85,11 +85,22 @@ impl Config {
             Err(e) => {
                 // Whole-struct parse failed (e.g. one field has the
                 // wrong type). Salvage field-by-field from the TOML
-                // value; only unparsable TOML syntax is an error.
-                let val: toml::Value = text
-                    .parse()
-                    .map_err(|_| anyhow!(e))
-                    .with_context(|| format!("invalid config file {}", path.display()))?;
+                // value. Unparsable TOML syntax (duplicate key, unclosed
+                // quote) also salvages to defaults with a loud warning,
+                // keeping the file intact: the caller must not silently
+                // reset every setting, and the next save path is gated by
+                // validate(), so bad values never write back over a
+                // hand-edited file without the user opening Settings.
+                let val: toml::Value = match text.parse() {
+                    Ok(v) => v,
+                    Err(_) => {
+                        log::warn!(
+                            "config {} is not valid TOML ({e}); using defaults, file left untouched",
+                            path.display()
+                        );
+                        return Ok(Config::default());
+                    }
+                };
                 let mut c = Config::default();
                 if let Some(t) = val.as_table() {
                     if let Some(v) = t.get("poll_secs") {

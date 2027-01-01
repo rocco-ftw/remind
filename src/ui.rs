@@ -818,7 +818,6 @@ pub struct Layout {
     pub head: R,
     /// Content box of `.page-head` (inside its horizontal padding).
     pub header: R,
-    pub h1_size: f32,
     pub lede: bool,
     pub search: R,
     pub btn_test: R,
@@ -1263,6 +1262,14 @@ fn sans_control(size: f32, weight: Weight, color: Color) -> TextStyle<'static> {
 
 fn serif(size: f32, color: Color) -> TextStyle<'static> {
     TextStyle::new(Family::Name(SERIF_NAME), size, color).tracking(-0.02)
+}
+
+/// Page title role: Inter 24/32, weight 600, tracking -0.01em.
+fn page_title_style(color: Color) -> TextStyle<'static> {
+    TextStyle::new(Family::Name(SANS_NAME), 24.0, color)
+        .weight(Weight::BOLD)
+        .tracking(-0.01)
+        .line_height(32.0 / 24.0)
 }
 
 fn mono(size: f32, color: Color) -> TextStyle<'static> {
@@ -2184,23 +2191,19 @@ impl Ui {
         let header_x = main_x + pad;
         let header_w = (main_w - pad * 2.0).max(0.0);
 
-        let h1_size = if stacked {
-            34.0
-        } else if compact_head {
-            36.0
-        } else {
-            42.0
-        };
-        let h1_lh = h1_size * 1.02;
+        // Page title: Inter 24/32 w600, tracking -0.01em. Serif is kept
+        // for the dialog title and settings legends only (see draw_dialog /
+        // draw_settings), not for page chrome.
+        let h1_lh = 32.0;
         // `.page-head` and `.top` share the h1 but pad differently.
         let (head_pad_top, head_pad_bottom) = if self.view_settings {
-            (34.0, 18.0)
+            (24.0, 16.0)
         } else if stacked {
-            (24.0, 20.0)
+            (20.0, 16.0)
         } else if compact_head {
-            (26.0, 20.0)
+            (24.0, 16.0)
         } else {
-            (38.0, 20.0)
+            (32.0, 16.0)
         };
         // Header actions (dashboard only): at narrow non-stacked widths the
         // row would start before the "Dashboard" heading ends. Shrink the
@@ -2211,7 +2214,7 @@ impl Ui {
             0.0
         } else {
             self.text
-                .measure("Dashboard", &serif(h1_size, self.theme.ink), scale)
+                .measure("Dashboard", &page_title_style(self.theme.ink), scale)
                 .width
         };
         let test_w = 2.0
@@ -2280,7 +2283,6 @@ impl Ui {
             stacked,
             head: R::new(main_x, head_y, main_w, head_h),
             header: R::new(header_x, head_y + head_pad_top, header_w, head_content_h),
-            h1_size,
             lede: !stacked && !compact_head && !self.view_settings,
             compact_stats,
             ..Layout::default()
@@ -2370,7 +2372,6 @@ impl Ui {
                 scale,
                 h - head_y,
                 head_h,
-                h1_size,
                 head_pad_top,
                 head_y,
                 stacked,
@@ -2699,7 +2700,6 @@ impl Ui {
         scale: f32,
         view_h: f32,
         head_h: f32,
-        h1_size: f32,
         head_pad_top: f32,
         top: f32,
         stacked: bool,
@@ -2776,7 +2776,7 @@ impl Ui {
                 form_x + head_pad,
                 top + head_pad_top - scroll,
                 top_w - head_pad * 2.0,
-                h1_size * 1.02,
+                32.0,
             ),
             form_x,
             form_w,
@@ -3396,7 +3396,7 @@ impl Ui {
             } else {
                 r.description.clone()
             };
-            let style = body(13.0, Weight::NORMAL, if none { t.faint } else { t.muted })
+            let style = body(14.0, Weight::NORMAL, if none { t.faint } else { t.muted })
                 .line_height(1.55)
                 .wrap(true)
                 .max_width(cw - 26.0);
@@ -3705,15 +3705,15 @@ impl Ui {
 
     fn draw_header(&mut self, c: &mut Canvas, l: &Layout) {
         let t = self.theme;
-        let style = serif(l.h1_size, t.ink).line_height(1.02);
+        let style = page_title_style(t.ink);
         self.text
             .draw(c, l.header.x, l.header.y, "Dashboard", &style);
         if l.lede {
-            let lede = sans(14.5, Weight::NORMAL, t.muted).line_height(1.5);
+            let lede = sans(14.0, Weight::NORMAL, t.muted).line_height(20.0 / 14.0);
             self.text.draw(
                 c,
                 l.header.x,
-                l.header.y + l.h1_size * 1.02 + 8.0,
+                l.header.y + 32.0 + 8.0,
                 "Your upcoming reminders, at a glance.",
                 &lede,
             );
@@ -4473,7 +4473,7 @@ impl Ui {
             boxed(c, inner, 12.0, t.wash(0.018), t.line);
             if let Some(d) = card.desc_rect {
                 let style = body(
-                    13.0,
+                    14.0,
                     Weight::NORMAL,
                     if card.desc_none { t.faint } else { t.muted },
                 )
@@ -4532,7 +4532,7 @@ impl Ui {
         let t = self.theme;
         let f = self.settings_form.clone();
 
-        let h1 = serif(l.h1_size, t.ink).line_height(1.02);
+        let h1 = page_title_style(t.ink);
         self.text.draw(c, s.header.x, s.header.y, "Settings", &h1);
         if s.head_line > -1.0 {
             c.hline(s.form_x, s.head_line, s.top_w, t.line);

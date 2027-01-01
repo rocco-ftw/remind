@@ -1,4 +1,4 @@
-//! Remind, native.
+﻿//! Remind, native.
 //!
 //! A winit window painted with tiny-skia and shaped with cosmic-text. No web
 //! engine, no HTML, no CSS runtime: the layout in `ui.rs` is the stylesheet.
@@ -127,7 +127,7 @@ impl Notifier for PopupNotifier {
 }
 
 /// The live notifier chain: sound, then popup queue, then system fallback.
-/// Rebuilt on settings save — always with the popup queue attached.
+/// Rebuilt on settings save â€” always with the popup queue attached.
 fn make_notifier(queue: Arc<Mutex<Vec<Reminder>>>, timeout_secs: u32) -> Arc<dyn Notifier> {
     SoundNotifier::wrap(Arc::new(PopupNotifier {
         queue,
@@ -1183,19 +1183,27 @@ impl App {
 
         let ctrl = self.mods.control_key();
         if ctrl {
-            if let ui::Key::Char(c) = key {
-                match c.to_ascii_lowercase() {
-                    'n' => self.new_reminder(),
-                    'f' => {
-                        self.ui.view_settings = false;
-                        self.ui.search_focus = true;
-                        self.redraw();
+            // Clipboard keys were already translated to SelectAll/Copy/Cut/
+            // Paste above and must reach the focused field (search/settings).
+            // Only plain Ctrl+letter shortcuts are consumed here.
+            if !matches!(
+                key,
+                ui::Key::SelectAll | ui::Key::Copy | ui::Key::Cut | ui::Key::Paste
+            ) {
+                if let ui::Key::Char(c) = key {
+                    match c.to_ascii_lowercase() {
+                        'n' => self.new_reminder(),
+                        'f' => {
+                            self.ui.view_settings = false;
+                            self.ui.search_focus = true;
+                            self.redraw();
+                        }
+                        ',' => self.open_settings(),
+                        _ => {}
                     }
-                    ',' => self.open_settings(),
-                    _ => {}
                 }
+                return;
             }
-            return;
         }
 
         if key == ui::Key::Escape {
@@ -1499,6 +1507,7 @@ impl App {
                     d.cal_open = false;
                 }
             }
+
             A::DlgNext => {
                 if let Some(d) = self.ui.dialog.as_mut() {
                     d.date = ui::Input::default();

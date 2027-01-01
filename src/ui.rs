@@ -183,6 +183,7 @@ pub enum Action {
     DlgField(usize, f32, f32),
     DlgNext,
     DlgMenu(u8),
+    DlgMenuClose,
     DlgCalendar,
     DlgCalPrev,
     DlgCalNext,
@@ -1009,6 +1010,9 @@ impl Layout {
                 if menu.contains(x, y) {
                     return None;
                 }
+                // Click outside the open menu dismisses the menu only;
+                // the dialog stays open (like the calendar picker).
+                return Some(Action::DlgMenuClose);
             }
             if d.del.is_some_and(|r| r.contains(x, y)) {
                 return Some(Action::DlgDelete);
@@ -2024,6 +2028,12 @@ impl Ui {
         // you type (VS Code behavior).
         self.poke_caret();
         if let Some(d) = self.dialog.as_mut() {
+            // Clipboard keys work even with a menu open: close the menu,
+            // then fall through to normal field editing below.
+            if d.menu.is_some() && matches!(key, Key::Paste | Key::Copy | Key::Cut | Key::SelectAll)
+            {
+                d.menu = None;
+            }
             if let Some(kind) = d.menu {
                 match key {
                     Key::Escape | Key::Enter => d.menu = None,

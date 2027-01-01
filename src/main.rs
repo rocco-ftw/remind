@@ -1507,7 +1507,11 @@ impl App {
                     d.cal_open = false;
                 }
             }
-
+            A::DlgMenuClose => {
+                if let Some(d) = self.ui.dialog.as_mut() {
+                    d.menu = None;
+                }
+            }
             A::DlgNext => {
                 if let Some(d) = self.ui.dialog.as_mut() {
                     d.date = ui::Input::default();

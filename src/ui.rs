@@ -19,7 +19,7 @@ use tiny_skia::{Color, PathBuilder, Pixmap};
 
 use crate::gfx::{Canvas, R};
 use crate::icons;
-use crate::text::{TextStyle, TextSystem, MONO_NAME, SANS_NAME, SERIF_NAME};
+use crate::text::{TextStyle, TextSystem, SANS_NAME};
 use crate::theme::{rgb, rgba, Theme};
 
 pub const SIDEBAR: f32 = 244.0;
@@ -1264,20 +1264,12 @@ fn sans_control(size: f32, weight: Weight, color: Color) -> TextStyle<'static> {
     TextStyle::new(Family::Name(SANS_NAME), size, color).weight(weight)
 }
 
-fn serif(size: f32, color: Color) -> TextStyle<'static> {
-    TextStyle::new(Family::Name(SERIF_NAME), size, color).tracking(-0.02)
-}
-
 /// Page title role: Inter 24/32, weight 600, tracking -0.01em.
 fn page_title_style(color: Color) -> TextStyle<'static> {
     TextStyle::new(Family::Name(SANS_NAME), 24.0, color)
-        .weight(Weight::BOLD)
+        .weight(Weight::SEMIBOLD)
         .tracking(-0.01)
         .line_height(32.0 / 24.0)
-}
-
-fn mono(size: f32, color: Color) -> TextStyle<'static> {
-    TextStyle::new(Family::Name(MONO_NAME), size, color).tracking(-0.03)
 }
 
 /// Text that inherits the body's `letter-spacing`. CSS computes the value once
@@ -2672,7 +2664,7 @@ impl Ui {
         stacked: bool,
     ) -> (SettingsLayout, Option<R>) {
         let t = self.theme;
-        let legend_h = 33.0;
+        let legend_h = 22.0;
         let text_h = 19.5;
         let field_h = 38.0;
         let label_h = text_h + 6.0 + field_h;
@@ -2847,7 +2839,7 @@ impl Ui {
         // overflows (Chrome takes the gutter out of the content box).
         let base_cw = pw - 50.0;
 
-        let head_h = 39.0;
+        let head_h = 32.0;
         let spinner_h = 122.0;
         let summary_h = 18.75;
         let row_h = 38.0;
@@ -3971,25 +3963,22 @@ impl Ui {
                 fade(if *red { t.red } else { t.ink }, 0.9),
             );
 
-            if i == 4 {
-                let (size, lh) = if compact { (17.0, 1.05) } else { (24.0, 1.05) };
-                let vstyle = mono(size, t.ink).line_height(lh);
-                let top = if compact {
-                    r.y + 46.0 + (26.0 - size * lh) / 2.0
-                } else {
-                    r.y + 19.0 + (34.0 - size * lh) / 2.0
-                };
-                self.text.draw(c, tx, top, value, &vstyle);
+            // Stat numerals: Inter 28/32 weight 600 (compact 22/26). One
+            // sans family for all numbers, countdown tile included — the
+            // old serif numerals + mono countdown made the dashboard
+            // read as three different apps.
+            let (size, lh) = if compact {
+                (22.0, 26.0 / 22.0)
             } else {
-                let (size, lh) = if compact { (25.0, 1.0) } else { (34.0, 1.0) };
-                let vstyle = serif(size, t.ink).line_height(lh);
-                let top = if compact {
-                    r.y + 46.0 + (26.0 - size * lh) / 2.0
-                } else {
-                    r.y + 19.0 + (34.0 - size * lh) / 2.0
-                };
-                self.text.draw(c, tx, top, value, &vstyle);
-            }
+                (28.0, 32.0 / 28.0)
+            };
+            let vstyle = sans(size, Weight::SEMIBOLD, t.ink).line_height(lh);
+            let top = if compact {
+                r.y + 46.0 + (26.0 - size * lh) / 2.0
+            } else {
+                r.y + 19.0 + (34.0 - size * lh) / 2.0
+            };
+            self.text.draw(c, tx, top, value, &vstyle);
 
             let (lsize, ltop) = if compact {
                 (10.5, r.y + 74.0)
@@ -4475,7 +4464,7 @@ impl Ui {
             c.hline(s.form_x, y, s.form_w, t.line);
         }
 
-        let legend = serif(22.0, t.ink).line_height(1.5).tracking_px(-0.22);
+        let legend = sans(16.0, Weight::SEMIBOLD, t.ink).line_height(22.0 / 16.0);
         for (i, text) in ["Defaults", "Notifications", "System"].iter().enumerate() {
             self.text
                 .draw(c, s.legend[i].x, s.legend[i].y, text, &legend);
@@ -5089,9 +5078,9 @@ impl Ui {
         } else {
             "New reminder"
         };
-        let h2 = serif(26.0, t.ink)
-            .line_height(39.0 / 26.0)
-            .tracking_px(-0.39);
+        let h2 = sans(20.0, Weight::SEMIBOLD, t.ink)
+            .line_height(27.0 / 20.0)
+            .tracking(-0.01);
         self.text.draw(c, dl.h2.x, dl.h2.y, title, &h2);
 
         if let Some(r) = dl.del {

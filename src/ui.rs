@@ -2693,20 +2693,10 @@ impl Ui {
         let mut form_h = 26.0;
         form_h += legend_h + 4.0 + label_h + gap + label_h; // Defaults
         form_h += form_gap;
-        form_h += 30.0
-            + legend_h
-            + 4.0
-            + label_h
-            + gap
-            + label_h
-            + gap
-            + label_h
-            + gap
-            + 18.75
-            + gap
-            + 36.0; // Notifications (+ quiet rows)
+        form_h +=
+            legend_h + 4.0 + label_h + gap + label_h + gap + label_h + gap + 18.75 + gap + 36.0; // Notifications (+ quiet rows)
         form_h += form_gap;
-        form_h += 30.0 + legend_h + 4.0 + 20.25 + gap + 36.0 + gap + 36.0; // System (+ backup row)
+        form_h += legend_h + 4.0 + 20.25 + gap + 36.0 + gap + 36.0; // System (+ backup row)
         form_h += form_gap + 4.0 + 36.0; // actions
 
         // The error block sits between System and Save in placement, so its
@@ -2766,10 +2756,12 @@ impl Ui {
         s.field[1] = R::new(form_x, y + text_h + 6.0, form_w, field_h);
         y += label_h + form_gap;
 
-        // Notifications. `fieldset + fieldset` pads its content past the legend.
-        s.sep[0] = y;
+        // Notifications. Separator sits 12px above the legend text;
+        // section rhythm: prev field -> 18px -> line -> 12px -> legend
+        // -> 4px -> first label (same after-legend gap as Defaults).
+        s.sep[0] = y - 12.0;
         s.legend[1] = R::new(form_x, y, form_w, legend_h);
-        y += 30.0 + legend_h + 4.0;
+        y += legend_h + 4.0;
         s.label[2] = R::new(form_x, y, form_w, text_h);
         s.field[2] = R::new(form_x, y + text_h + 6.0, form_w, field_h);
         y += label_h + gap;
@@ -2786,9 +2778,9 @@ impl Ui {
         y += 36.0 + form_gap;
 
         // System.
-        s.sep[1] = y;
+        s.sep[1] = y - 12.0;
         s.legend[2] = R::new(form_x, y, form_w, legend_h);
-        y += 30.0 + legend_h + 4.0;
+        y += legend_h + 4.0;
         s.auto_check = R::new(form_x, y + (20.25 - 16.0) / 2.0, 16.0, 16.0);
         s.auto_label = R::new(form_x + 26.0, y, form_w - 26.0, 20.25);
         y += 20.25 + gap;

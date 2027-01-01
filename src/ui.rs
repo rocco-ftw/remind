@@ -19,7 +19,7 @@ use tiny_skia::{Color, PathBuilder, Pixmap};
 
 use crate::gfx::{Canvas, R};
 use crate::icons;
-use crate::text::{TextStyle, TextSystem, SANS_NAME, SEGOE_NAME};
+use crate::text::{TextStyle, TextSystem, SANS_NAME, SERIF_NAME};
 use crate::theme::{rgb, rgba, Theme};
 
 pub const SIDEBAR: f32 = 244.0;
@@ -819,6 +819,7 @@ pub struct Layout {
     pub head: R,
     /// Content box of `.page-head` (inside its horizontal padding).
     pub header: R,
+    pub h1_size: f32,
     pub lede: bool,
     pub search: R,
     pub btn_test: R,
@@ -1264,19 +1265,13 @@ fn sans_control(size: f32, weight: Weight, color: Color) -> TextStyle<'static> {
     TextStyle::new(Family::Name(SANS_NAME), size, color).weight(weight)
 }
 
-/// Page title role: Segoe UI 28/36 tracking 0 — Fluent's Title size
-/// at Regular weight, not Semibold. Research across shipped GUIs
-/// (Fluent, Apple HIG, Zed, Primer): large sizes pair with regular
-/// weights (inverse weight-size law); 600-weight at 24-28px read as
-/// heavy/slop under this renderer's grayscale AA even though the
-/// same spec is correct under DirectWrite. Size carries the
-/// hierarchy, weight stays out of the way. Segoe resolves from the
-/// system font database at runtime — never embedded, since
-/// Microsoft forbids redistributing Segoe in third-party binaries.
-fn page_title_style(color: Color) -> TextStyle<'static> {
-    TextStyle::new(Family::Name(SEGOE_NAME), 28.0, color)
-        .weight(Weight::NORMAL)
-        .line_height(36.0 / 28.0)
+/// Original heading face: Instrument Serif. Restored for page
+/// titles, the dialog heading, and settings legends at their
+/// original sizes — sans headings (Inter, then Segoe) were tried
+/// and rejected; the serif voice is the app's identity. Body and
+/// controls stay Inter.
+fn serif(size: f32, color: Color) -> TextStyle<'static> {
+    TextStyle::new(Family::Name(SERIF_NAME), size, color).tracking(-0.02)
 }
 
 /// Text that inherits the body's `letter-spacing`. CSS computes the value once
@@ -2157,10 +2152,16 @@ impl Ui {
         let header_x = main_x + pad;
         let header_w = (main_w - pad * 2.0).max(0.0);
 
-        // Page title: Fluent Title role, Segoe UI Semibold 28/36,
-        // tracking 0 (see page_title_style). Headings are Segoe;
-        // body/controls stay embedded Inter.
-        let h1_lh = 36.0;
+        // Page title: original Instrument Serif, responsive size
+        // (stacked 34 / compact_head 36 / default 42), lh = size*1.02.
+        let h1_size = if stacked {
+            34.0
+        } else if compact_head {
+            36.0
+        } else {
+            42.0
+        };
+        let h1_lh = h1_size * 1.02;
         // `.page-head` and `.top` share the h1 but pad differently.
         let (head_pad_top, head_pad_bottom) = if self.view_settings {
             (24.0, 16.0)
@@ -2180,7 +2181,7 @@ impl Ui {
             0.0
         } else {
             self.text
-                .measure("Dashboard", &page_title_style(self.theme.ink), scale)
+                .measure("Dashboard", &serif(h1_size, self.theme.ink), scale)
                 .width
         };
         let test_w = 2.0
@@ -2249,6 +2250,7 @@ impl Ui {
             stacked,
             head: R::new(main_x, head_y, main_w, head_h),
             header: R::new(header_x, head_y + head_pad_top, header_w, head_content_h),
+            h1_size,
             lede: !stacked && !compact_head && !self.view_settings,
             compact_stats,
             ..Layout::default()
@@ -2338,6 +2340,7 @@ impl Ui {
                 scale,
                 h - head_y,
                 head_h,
+                h1_size,
                 head_pad_top,
                 head_y,
                 stacked,
@@ -2666,12 +2669,13 @@ impl Ui {
         scale: f32,
         view_h: f32,
         head_h: f32,
+        h1_size: f32,
         head_pad_top: f32,
         top: f32,
         stacked: bool,
     ) -> (SettingsLayout, Option<R>) {
         let t = self.theme;
-        let legend_h = 22.0;
+        let legend_h = 33.0;
         let text_h = 19.5;
         let field_h = 38.0;
         let label_h = text_h + 6.0 + field_h;
@@ -2742,7 +2746,7 @@ impl Ui {
                 form_x + head_pad,
                 top + head_pad_top - scroll,
                 top_w - head_pad * 2.0,
-                32.0,
+                h1_size * 1.02,
             ),
             form_x,
             form_w,
@@ -2846,7 +2850,7 @@ impl Ui {
         // overflows (Chrome takes the gutter out of the content box).
         let base_cw = pw - 50.0;
 
-        let head_h = 32.0;
+        let head_h = 39.0;
         let spinner_h = 122.0;
         let summary_h = 18.75;
         let row_h = 38.0;
@@ -3671,7 +3675,7 @@ impl Ui {
 
     fn draw_header(&mut self, c: &mut Canvas, l: &Layout) {
         let t = self.theme;
-        let style = page_title_style(t.ink);
+        let style = serif(l.h1_size, t.ink).line_height(1.02);
         self.text
             .draw(c, l.header.x, l.header.y, "Dashboard", &style);
         if l.lede {
@@ -3679,7 +3683,7 @@ impl Ui {
             self.text.draw(
                 c,
                 l.header.x,
-                l.header.y + 32.0 + 8.0,
+                l.header.y + l.h1_size * 1.02 + 8.0,
                 "Your upcoming reminders, at a glance.",
                 &lede,
             );
@@ -4463,7 +4467,7 @@ impl Ui {
         let t = self.theme;
         let f = self.settings_form.clone();
 
-        let h1 = page_title_style(t.ink);
+        let h1 = serif(l.h1_size, t.ink).line_height(1.02);
         self.text.draw(c, s.header.x, s.header.y, "Settings", &h1);
         if s.head_line > -1.0 {
             c.hline(s.form_x, s.head_line, s.top_w, t.line);
@@ -4472,9 +4476,7 @@ impl Ui {
             c.hline(s.form_x, y, s.form_w, t.line);
         }
 
-        let legend = TextStyle::new(Family::Name(SEGOE_NAME), 16.0, t.ink)
-            .weight(Weight::SEMIBOLD)
-            .line_height(22.0 / 16.0);
+        let legend = serif(22.0, t.ink).line_height(1.5).tracking_px(-0.22);
         for (i, text) in ["Defaults", "Notifications", "System"].iter().enumerate() {
             self.text
                 .draw(c, s.legend[i].x, s.legend[i].y, text, &legend);
@@ -5088,10 +5090,9 @@ impl Ui {
         } else {
             "New reminder"
         };
-        // Fluent Subtitle role: Segoe UI Semibold 20/28, tracking 0.
-        let h2 = TextStyle::new(Family::Name(SEGOE_NAME), 20.0, t.ink)
-            .weight(Weight::SEMIBOLD)
-            .line_height(28.0 / 20.0);
+        let h2 = serif(26.0, t.ink)
+            .line_height(39.0 / 26.0)
+            .tracking_px(-0.39);
         self.text.draw(c, dl.h2.x, dl.h2.y, title, &h2);
 
         if let Some(r) = dl.del {

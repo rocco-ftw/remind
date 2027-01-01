@@ -398,6 +398,25 @@ impl TextSystem {
         self.draw(c, x - m.width, y, text, s)
     }
 
+    /// Draws a single line vertically centered on the *cap height* of
+    /// the text within rect `r`, not the line box. Line boxes include
+    /// descender space the visible glyphs may not use, so line-box
+    /// centering makes labels sit ~1px low. Cap height ≈ 0.7 × size.
+    pub fn draw_centered_cap(
+        &mut self,
+        c: &mut Canvas,
+        x: f32,
+        r: crate::gfx::R,
+        text: &str,
+        s: &TextStyle,
+    ) -> TextMetrics {
+        let lh = s.size * s.line_height;
+        let cap = 0.7 * s.size;
+        // Line box top such that the cap band centers in the rect.
+        let y = r.y + (r.h - cap) / 2.0 - (lh - cap) / 2.0;
+        self.draw(c, x, y, text, s)
+    }
+
     /// Horizontally centered single line within `[x, x + w]`.
     pub fn draw_center(
         &mut self,

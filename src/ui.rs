@@ -1475,15 +1475,29 @@ fn button_chrome_plain(c: &mut Canvas, r: R, radius: f32, bg: Color, border: Col
 
 /// Shared `.field`/`textarea.field` chrome: optional focus ring (painted
 /// first), then the box fill and its ring.
+///
+/// Focus gets a SOLID 2px ring at 2px offset (`t.ring`, ≥3:1 against
+/// adjacent surfaces in both themes) plus the soft halo as an extra —
+/// the halo alone is a glow, not an indicator, and the old translucent
+/// ring + `line_strong` border swap only reached 1.5–2.2:1.
 fn field_chrome(c: &mut Canvas, t: Theme, r: R, radius: f32, bg: Color, focused: bool) {
     if focused {
-        let outer = R::new(r.x - 3.0, r.y - 3.0, r.w + 6.0, r.h + 6.0);
+        let outer = R::new(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0);
         c.fill_ring_rr(
             snapped(outer, c.scale),
-            radius + 3.0,
+            radius + 2.0,
             snapped(r, c.scale),
             radius,
             t.focus_soft,
+        );
+        let ring_outer = R::new(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0);
+        let ring_inner = R::new(r.x, r.y, r.w, r.h);
+        c.fill_ring_rr(
+            snapped(ring_outer, c.scale),
+            radius + 2.0,
+            snapped(ring_inner, c.scale),
+            radius,
+            t.ring,
         );
     }
     let sr = snapped(r, c.scale);
@@ -3709,17 +3723,30 @@ impl Ui {
         let search_hot = matches!(self.hover, Some(Action::Search(_)));
         if self.search_focus {
             let outer = R::new(
-                l.search.x - 3.0,
-                l.search.y - 3.0,
-                l.search.w + 6.0,
-                l.search.h + 6.0,
+                l.search.x - 2.0,
+                l.search.y - 2.0,
+                l.search.w + 4.0,
+                l.search.h + 4.0,
             );
             c.fill_ring_rr(
                 snapped(outer, c.scale),
-                15.0,
+                14.0,
                 snapped(l.search, c.scale),
                 12.0,
                 t.focus_soft,
+            );
+            let ring_outer = R::new(
+                l.search.x - 2.0,
+                l.search.y - 2.0,
+                l.search.w + 4.0,
+                l.search.h + 4.0,
+            );
+            c.fill_ring_rr(
+                snapped(ring_outer, c.scale),
+                14.0,
+                snapped(l.search, c.scale),
+                12.0,
+                t.ring,
             );
         }
         boxed(
@@ -3863,13 +3890,10 @@ impl Ui {
         let style = sans_control(13.5, Weight::MEDIUM, fg);
         let icon_x = r.x + 16.0;
         icons::draw(c, icon, icon_x, r.center_y() - 8.0, 16.0, fg);
-        self.text.draw(
-            c,
-            icon_x + 16.0 + 8.0,
-            r.y + (36.0 - 20.25) / 2.0,
-            label,
-            &style,
-        );
+        // Cap-height centered so the label sits optically centered with
+        // the icon instead of 1px low (line-box centering artifact).
+        self.text
+            .draw_centered_cap(c, icon_x + 16.0 + 8.0, r, label, &style);
     }
 
     /// `.btn.small`, with the `.danger` variant used by Confirm delete.
@@ -3898,8 +3922,9 @@ impl Ui {
         };
         button_chrome_plain(c, r, 9.0, bg, border);
         let style = sans_control(12.5, Weight::MEDIUM, fg).line_height(1.5);
+        let m = self.text.measure(label, &style, c.scale);
         self.text
-            .draw_center(c, r.x, r.w, r.y + (29.0 - 18.75) / 2.0, label, &style);
+            .draw_centered_cap(c, r.x + (r.w - m.width) / 2.0, r, label, &style);
     }
 
     // ---------------------------------------------------------------- content

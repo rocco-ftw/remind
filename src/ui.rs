@@ -1264,17 +1264,18 @@ fn sans_control(size: f32, weight: Weight, color: Color) -> TextStyle<'static> {
     TextStyle::new(Family::Name(SANS_NAME), size, color).weight(weight)
 }
 
-/// Page title role: Segoe UI 24/32, weight 600, tracking -0.01em.
-/// Segoe is Windows' native UI voice (Fluent/WinUI apps); it resolves
-/// from the system font database at runtime — never embedded, since
-/// Microsoft forbids redistributing Segoe in third-party binaries.
-/// Where Segoe is somehow absent, cosmic-text falls back to the
-/// embedded Inter faces loaded alongside it.
+/// Page title role: Fluent Windows Title — Segoe UI Semibold 28/36,
+/// tracking 0 (the Windows ramp sets no letter-spacing on titles).
+/// Researched against shipped GUIs: 24px Semibold was off-ramp on
+/// every system checked (Fluent Title is 28, Zed caps headlines at
+/// ~23px regular, egui heading is 18px); size+weight together is
+/// what read as slop, not the family. Segoe resolves from the system
+/// font database at runtime — never embedded, since Microsoft
+/// forbids redistributing Segoe in third-party binaries.
 fn page_title_style(color: Color) -> TextStyle<'static> {
-    TextStyle::new(Family::Name(SEGOE_NAME), 24.0, color)
+    TextStyle::new(Family::Name(SEGOE_NAME), 28.0, color)
         .weight(Weight::SEMIBOLD)
-        .tracking(-0.01)
-        .line_height(32.0 / 24.0)
+        .line_height(36.0 / 28.0)
 }
 
 /// Text that inherits the body's `letter-spacing`. CSS computes the value once
@@ -2155,10 +2156,10 @@ impl Ui {
         let header_x = main_x + pad;
         let header_w = (main_w - pad * 2.0).max(0.0);
 
-        // Page title: Inter 24/32 w600, tracking -0.01em. Serif is kept
-        // for the dialog title and settings legends only (see draw_dialog /
-        // draw_settings), not for page chrome.
-        let h1_lh = 32.0;
+        // Page title: Fluent Title role, Segoe UI Semibold 28/36,
+        // tracking 0 (see page_title_style). Headings are Segoe;
+        // body/controls stay embedded Inter.
+        let h1_lh = 36.0;
         // `.page-head` and `.top` share the h1 but pad differently.
         let (head_pad_top, head_pad_bottom) = if self.view_settings {
             (24.0, 16.0)
@@ -5085,10 +5086,10 @@ impl Ui {
         } else {
             "New reminder"
         };
+        // Fluent Subtitle role: Segoe UI Semibold 20/28, tracking 0.
         let h2 = TextStyle::new(Family::Name(SEGOE_NAME), 20.0, t.ink)
             .weight(Weight::SEMIBOLD)
-            .line_height(27.0 / 20.0)
-            .tracking(-0.01);
+            .line_height(28.0 / 20.0);
         self.text.draw(c, dl.h2.x, dl.h2.y, title, &h2);
 
         if let Some(r) = dl.del {

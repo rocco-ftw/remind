@@ -175,15 +175,6 @@ impl Theme {
         self.duo(rgb(0x1b1e21), self.panel_top)
     }
 
-    /// `.card.selected` gradient. The reference hardcodes dark stops; in light
-    /// mode use a raised panel so the selected row is still legible.
-    pub fn card_select(&self) -> (Color, Color) {
-        self.duo(
-            (rgb(0x1e2124), rgb(0x101214)),
-            (rgb(0xf1f1f3), rgb(0xe2e3e3)),
-        )
-    }
-
     /// Dialog panel gradient. The reference hardcodes `#131316 -> #08080a`
     /// even in light mode, which makes dark ink unreadable; follow the panel
     /// tokens there instead.

@@ -1389,15 +1389,6 @@ fn lerp_color(a: Color, b: Color, k: f32) -> Color {
     )
 }
 
-fn panel_color(t: &Theme, y: f32, y0: f32, y1: f32) -> Color {
-    let k = if y1 > y0 {
-        ((y - y0) / (y1 - y0)).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    lerp_color(t.panel_top, t.panel_bottom, k)
-}
-
 /// Device-pixel snapping, matching Chrome's border rasterization.
 fn snap(v: f32, scale: f32) -> f32 {
     (v * scale).round() / scale
@@ -1414,29 +1405,11 @@ fn snapped(r: R, scale: f32) -> R {
     )
 }
 
-/// `.stat`, `.queue`: opaque panel gradient, hairline border, inset highlight.
+/// `.stat`, `.queue`, cards: solid surface fill plus a hairline border.
+/// Depth comes from the surface ladder (bg -> surface -> raise), not
+/// gradients, highlights, or shadows on resting panels.
 fn panel(c: &mut Canvas, t: &Theme, r: R, radius: f32) {
-    // Chrome pixel-snaps the border box before painting the background, so the
-    // gradient starts on the first whole pixel row.
-    let sr = snapped(r, c.scale);
-    let rad = snap(radius, c.scale);
-    // Chrome composites the horizontal border rows against the mirrored end of
-    // the background gradient; matching that keeps the hairlines identical.
-    let top = over(t.line, panel_color(t, sr.y + sr.h - 0.5, sr.y, sr.bottom()));
-    let bottom = over(t.line, panel_color(t, sr.y + 0.5, sr.y, sr.bottom()));
-    gradient_panel(
-        c,
-        r,
-        rad,
-        (rad - 1.0).max(0.0),
-        rad,
-        t.panel_top,
-        t.panel_bottom,
-        t.line,
-        Some(top),
-        Some(bottom),
-        t.wash(0.045),
-    );
+    boxed(c, r, radius, t.surface, t.line);
 }
 
 /// Solid background plus a hairline border (icon tiles, fields, buttons).
@@ -1447,36 +1420,20 @@ fn boxed(c: &mut Canvas, r: R, radius: f32, bg: Color, border: Color) {
     c.fill_ring_rr(sr, rad, sr.inset(1.0), (rad - 1.0).max(0.0), border);
 }
 
-/// Primary button chrome: drop shadow, gradient fill, ring, 1px top highlight.
-#[allow(clippy::too_many_arguments)]
+/// Primary button chrome: subtle vertical gradient fill plus ring.
+/// No glow shadow or top highlight — the gradient is the only emphasis,
+/// and the sole filled button on a screen carries the action.
 fn button_chrome_primary(
     c: &mut Canvas,
     r: R,
     radius: f32,
-    inner_radius: f32,
-    highlight_inset: f32,
     top: Color,
     bottom: Color,
     border: Color,
-    highlight: Color,
-    shadow_dy: f32,
-    shadow_blur: f32,
-    shadow_spread: f32,
-    shadow_color: Color,
 ) {
-    c.drop_shadow(r, 0.0, shadow_dy, shadow_blur, shadow_spread, shadow_color);
     let sr = snapped(r, c.scale);
     c.fill_rr_vgrad(sr, radius, top, bottom);
-    c.fill_ring_rr(sr, radius, sr.inset(1.0), inner_radius, border);
-    c.fill(
-        R::new(
-            sr.x + highlight_inset,
-            sr.y + 1.0,
-            sr.w - 2.0 * highlight_inset,
-            1.0,
-        ),
-        highlight,
-    );
+    c.fill_ring_rr(sr, radius, sr.inset(1.0), (radius - 1.0).max(0.0), border);
 }
 
 /// Secondary button chrome: solid fill plus ring, via `boxed`.
@@ -3862,16 +3819,9 @@ impl Ui {
             } else {
                 (t.primary_top(), t.primary_bottom())
             };
-            let (blur, spread, glow) = if hovered {
-                (30.0, -16.0, rgba(47, 124, 246, 0.9))
-            } else {
-                (26.0, -16.0, rgba(47, 124, 246, 0.85))
-            };
             button_chrome_primary(
                 c,
                 r,
-                12.0,
-                11.0,
                 12.0,
                 top,
                 bottom,
@@ -3880,11 +3830,6 @@ impl Ui {
                 } else {
                     t.primary_border()
                 },
-                rgba(255, 255, 255, if hovered { 0.26 } else { 0.2 }),
-                if hovered { 14.0 } else { 12.0 },
-                blur,
-                spread,
-                glow,
             );
         } else {
             button_chrome_plain(
@@ -4309,27 +4254,10 @@ impl Ui {
         let sr = snapped(card.rect, scale);
         let rad = snap(16.0, scale);
 
-        if card.selected {
-            let (top, bottom) = t.card_select();
-            c.fill_rr_vgrad(sr, rad, top, bottom);
-        } else {
-            c.fill_rr_vgrad(sr, rad, t.panel_top, t.panel_bottom);
-        }
-        // Chrome paints the top and bottom border rows against the *other* end
-        // of the panel gradient (verified pixel-for-pixel against the Tauri
-        // build), so lay those two rows down before the ring blends over them.
-        let (g_top, g_bottom) = if card.selected {
-            t.card_select()
-        } else {
-            (t.panel_top, t.panel_bottom)
-        };
-        c.fill(R::new(sr.x + rad, sr.y, sr.w - 2.0 * rad, 1.0), g_bottom);
-        c.fill(
-            R::new(sr.x + rad, sr.bottom() - 1.0, sr.w - 2.0 * rad, 1.0),
-            g_top,
-        );
-
-        // `.card:hover` < `.card.selected` < `.card.overdue` in the cascade.
+        // Solid surface shell; selection lifts one ladder step (raise).
+        // Priority: hover < selected < overdue (border only, by design).
+        let fill = if card.selected { t.raise } else { t.surface };
+        c.fill_rr(sr, rad, fill);
         let mut border = t.line;
         if hovered {
             border = t.wash(0.14);
@@ -4340,10 +4268,6 @@ impl Ui {
         if card.overdue {
             border = rgba(255, 120, 125, 0.22);
         }
-        c.fill(
-            R::new(sr.x + rad, sr.y + 1.0, sr.w - 2.0 * rad, 1.0),
-            t.wash(0.04),
-        );
         c.fill_ring_rr(sr, rad, sr.inset(1.0), (rad - 1.0).max(0.0), border);
 
         // Checkbox.
@@ -5072,12 +4996,9 @@ impl Ui {
         } else {
             (t.primary_top(), t.primary_bottom())
         };
-        let (blur, glow) = if hovered { (30.0, 0.9) } else { (26.0, 0.85) };
         button_chrome_primary(
             c,
             r,
-            12.0,
-            11.0,
             12.0,
             top,
             bottom,
@@ -5086,11 +5007,6 @@ impl Ui {
             } else {
                 t.primary_border()
             },
-            rgba(255, 255, 255, if hovered { 0.26 } else { 0.2 }),
-            if hovered { 14.0 } else { 12.0 },
-            blur,
-            -16.0,
-            rgba(47, 124, 246, glow),
         );
         let style = sans_control(13.5, Weight::MEDIUM, Color::WHITE);
         let m = self.text.measure(label, &style, c.scale);
@@ -5865,14 +5781,11 @@ impl Ui {
             } else {
                 (t.primary_top(), t.primary_bottom())
             };
-            let (blur, glow) = if hovered { (30.0, 0.9) } else { (26.0, 0.85) };
             let rad = snap(10.0, c.scale);
             button_chrome_primary(
                 c,
                 r,
                 rad,
-                (rad - 1.0).max(0.0),
-                10.0,
                 top,
                 bottom,
                 if hovered {
@@ -5880,11 +5793,6 @@ impl Ui {
                 } else {
                     t.primary_border()
                 },
-                rgba(255, 255, 255, if hovered { 0.26 } else { 0.2 }),
-                if hovered { 14.0 } else { 12.0 },
-                blur,
-                -16.0,
-                rgba(47, 124, 246, glow),
             );
         } else {
             button_chrome_plain(

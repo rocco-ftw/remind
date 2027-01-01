@@ -1,4 +1,4 @@
-﻿//! Remind, native.
+//! Remind, native.
 //!
 //! A winit window painted with tiny-skia and shaped with cosmic-text. No web
 //! engine, no HTML, no CSS runtime: the layout in `ui.rs` is the stylesheet.
@@ -2057,7 +2057,109 @@ fn claim_single_instance() -> Option<isize> {
     Some(handle)
 }
 
+/// Offscreen screenshot harness: `REMIND_SHOTS=<dir>` renders seeded
+/// screens (dark/light, dashboard/settings/dialog) to PNGs and exits
+/// before the event loop, so redesign steps can be diffed visually
+/// without driving the real window.
+fn render_shots(dir: &std::path::Path) {
+    use chrono::Timelike;
+    let _ = std::fs::create_dir_all(dir);
+    let now = Local::now().with_nanosecond(0).unwrap_or_else(Local::now);
+    let mk = |id: u64, msg: &str, due: DateTime<Local>, tags: &[&str]| Reminder {
+        id,
+        message: msg.into(),
+        due,
+        repeat_secs: None,
+        fired: false,
+        created: Some(now - ChronoDuration::days(2)),
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        snoozed_count: 0,
+        description: "Quarterly report draft needs review before Friday's standup.".into(),
+        repeat_days: Vec::new(),
+        repeat_month_day: None,
+        sound: "chimes".into(),
+        snooze_secs: 600,
+    };
+    let mut weekly = mk(
+        4,
+        "Water the plants",
+        now + ChronoDuration::days(3),
+        &["home"],
+    );
+    weekly.repeat_days = vec![1, 4];
+    let mut monthly = mk(
+        5,
+        "Pay rent",
+        now + ChronoDuration::days(9),
+        &["money", "home"],
+    );
+    monthly.repeat_month_day = Some(now.day() as u8);
+    let seeded = vec![
+        mk(
+            1,
+            "Call the dentist",
+            now - ChronoDuration::hours(2),
+            &["health"],
+        ),
+        mk(
+            2,
+            "Submit the report",
+            now + ChronoDuration::hours(3),
+            &["work"],
+        ),
+        mk(
+            3,
+            "Buy train tickets",
+            now + ChronoDuration::hours(26),
+            &["travel"],
+        ),
+        weekly,
+        monthly,
+    ];
+    let shot = |ui: &mut ui::Ui, name: &str| {
+        let layout = ui.layout(980.0, 660.0, 1.0, now);
+        if let Some(mut canvas) = Canvas::new(980, 660, 1.0) {
+            ui.draw(&mut canvas, &layout, now);
+            let _ = canvas.pixmap.save_png(dir.join(name));
+            eprintln!("shot {name}");
+        }
+    };
+    for (dark, suffix) in [(true, "dark"), (false, "light")] {
+        let mut ui = ui::Ui::new(dark);
+        ui.reminders = seeded.clone();
+        shot(&mut ui, &format!("dashboard-{suffix}.png"));
+    }
+    let mut ui = ui::Ui::new(true);
+    shot(&mut ui, "dashboard-empty.png");
+    let mut ui = ui::Ui::new(true);
+    ui.reminders = seeded.clone();
+    ui.view_settings = true;
+    shot(&mut ui, "settings-dark.png");
+    let mut ui = ui::Ui::new(true);
+    ui.reminders = seeded.clone();
+    let mut dlg = ui::Dialog::new_now(now, 600);
+    dlg.focus = Some(0);
+    ui.dialog = Some(dlg);
+    shot(&mut ui, "dialog-new-dark.png");
+    let mut ui = ui::Ui::new(true);
+    ui.reminders = seeded.clone();
+    let mut dlg = ui::Dialog::from_reminder(&seeded[1]);
+    dlg.menu = Some(0);
+    ui.dialog = Some(dlg);
+    shot(&mut ui, "dialog-menu-dark.png");
+    let mut ui = ui::Ui::new(true);
+    ui.reminders = seeded.clone();
+    let mut dlg = ui::Dialog::from_reminder(&seeded[1]);
+    dlg.cal_open = true;
+    ui.dialog = Some(dlg);
+    shot(&mut ui, "dialog-calendar-dark.png");
+}
+
 fn main() {
+    if let Some(dir) = std::env::var_os("REMIND_SHOTS") {
+        render_shots(std::path::Path::new(&dir));
+        return;
+    }
     let Some(instance_handle) = claim_single_instance() else {
         // Another instance is already running (or mutex creation failed
         // and returned a handle we closed above). Exit quietly.

@@ -19,7 +19,7 @@ use tiny_skia::{Color, PathBuilder, Pixmap};
 
 use crate::gfx::{Canvas, R};
 use crate::icons;
-use crate::text::{TextStyle, TextSystem, SANS_NAME};
+use crate::text::{TextStyle, TextSystem, SANS_NAME, SEGOE_NAME};
 use crate::theme::{rgb, rgba, Theme};
 
 pub const SIDEBAR: f32 = 244.0;
@@ -1264,9 +1264,14 @@ fn sans_control(size: f32, weight: Weight, color: Color) -> TextStyle<'static> {
     TextStyle::new(Family::Name(SANS_NAME), size, color).weight(weight)
 }
 
-/// Page title role: Inter 24/32, weight 600, tracking -0.01em.
+/// Page title role: Segoe UI 24/32, weight 600, tracking -0.01em.
+/// Segoe is Windows' native UI voice (Fluent/WinUI apps); it resolves
+/// from the system font database at runtime — never embedded, since
+/// Microsoft forbids redistributing Segoe in third-party binaries.
+/// Where Segoe is somehow absent, cosmic-text falls back to the
+/// embedded Inter faces loaded alongside it.
 fn page_title_style(color: Color) -> TextStyle<'static> {
-    TextStyle::new(Family::Name(SANS_NAME), 24.0, color)
+    TextStyle::new(Family::Name(SEGOE_NAME), 24.0, color)
         .weight(Weight::SEMIBOLD)
         .tracking(-0.01)
         .line_height(32.0 / 24.0)
@@ -4464,7 +4469,9 @@ impl Ui {
             c.hline(s.form_x, y, s.form_w, t.line);
         }
 
-        let legend = sans(16.0, Weight::SEMIBOLD, t.ink).line_height(22.0 / 16.0);
+        let legend = TextStyle::new(Family::Name(SEGOE_NAME), 16.0, t.ink)
+            .weight(Weight::SEMIBOLD)
+            .line_height(22.0 / 16.0);
         for (i, text) in ["Defaults", "Notifications", "System"].iter().enumerate() {
             self.text
                 .draw(c, s.legend[i].x, s.legend[i].y, text, &legend);
@@ -5078,7 +5085,8 @@ impl Ui {
         } else {
             "New reminder"
         };
-        let h2 = sans(20.0, Weight::SEMIBOLD, t.ink)
+        let h2 = TextStyle::new(Family::Name(SEGOE_NAME), 20.0, t.ink)
+            .weight(Weight::SEMIBOLD)
             .line_height(27.0 / 20.0)
             .tracking(-0.01);
         self.text.draw(c, dl.h2.x, dl.h2.y, title, &h2);

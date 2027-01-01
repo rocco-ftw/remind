@@ -22,6 +22,10 @@ const MONO: &[u8] = include_bytes!("../assets/fonts/jetbrains-mono-400.ttf");
 
 pub const SERIF_NAME: &str = "Instrument Serif";
 pub const SANS_NAME: &str = "Inter";
+/// Windows' native UI font, resolved from the system font database at
+/// runtime for display roles (page titles). Never embedded: Microsoft
+/// forbids redistributing Segoe UI in third-party binaries.
+pub const SEGOE_NAME: &str = "Segoe UI";
 pub const MONO_NAME: &str = "JetBrains Mono";
 
 #[derive(Clone, Copy, Debug)]
@@ -130,6 +134,7 @@ pub struct TextSystem {
 /// Font ascent/descent as a fraction of the em, straight from the `hhea` table.
 fn font_ratios(family: Family) -> (f32, f32) {
     match family {
+        Family::Name(SEGOE_NAME) => (2210.0 / 2048.0, 514.0 / 2048.0),
         Family::Name(SERIF_NAME) => (990.0 / 1000.0, 310.0 / 1000.0),
         Family::Name(MONO_NAME) => (1020.0 / 1000.0, 300.0 / 1000.0),
         _ => (1984.0 / 2048.0, 494.0 / 2048.0),
@@ -162,6 +167,7 @@ impl TextSystem {
         let family = match s.family {
             Family::Name(SERIF_NAME) => 0,
             Family::Name(SANS_NAME) => 1,
+            Family::Name(SEGOE_NAME) => 9,
             Family::Name(MONO_NAME) => 2,
             Family::Serif => 3,
             Family::SansSerif => 4,

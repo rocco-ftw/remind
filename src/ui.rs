@@ -1264,17 +1264,18 @@ fn sans_control(size: f32, weight: Weight, color: Color) -> TextStyle<'static> {
     TextStyle::new(Family::Name(SANS_NAME), size, color).weight(weight)
 }
 
-/// Page title role: Fluent Windows Title — Segoe UI Semibold 28/36,
-/// tracking 0 (the Windows ramp sets no letter-spacing on titles).
-/// Researched against shipped GUIs: 24px Semibold was off-ramp on
-/// every system checked (Fluent Title is 28, Zed caps headlines at
-/// ~23px regular, egui heading is 18px); size+weight together is
-/// what read as slop, not the family. Segoe resolves from the system
-/// font database at runtime — never embedded, since Microsoft
-/// forbids redistributing Segoe in third-party binaries.
+/// Page title role: Segoe UI 28/36 tracking 0 — Fluent's Title size
+/// at Regular weight, not Semibold. Research across shipped GUIs
+/// (Fluent, Apple HIG, Zed, Primer): large sizes pair with regular
+/// weights (inverse weight-size law); 600-weight at 24-28px read as
+/// heavy/slop under this renderer's grayscale AA even though the
+/// same spec is correct under DirectWrite. Size carries the
+/// hierarchy, weight stays out of the way. Segoe resolves from the
+/// system font database at runtime — never embedded, since
+/// Microsoft forbids redistributing Segoe in third-party binaries.
 fn page_title_style(color: Color) -> TextStyle<'static> {
     TextStyle::new(Family::Name(SEGOE_NAME), 28.0, color)
-        .weight(Weight::SEMIBOLD)
+        .weight(Weight::NORMAL)
         .line_height(36.0 / 28.0)
 }
 
@@ -3969,16 +3970,17 @@ impl Ui {
                 fade(if *red { t.red } else { t.ink }, 0.9),
             );
 
-            // Stat numerals: Inter 28/32 weight 600 (compact 22/26). One
+            // Stat numerals: Inter 28/32 weight 500 (compact 22/26). One
             // sans family for all numbers, countdown tile included — the
             // old serif numerals + mono countdown made the dashboard
-            // read as three different apps.
+            // read as three different apps. Medium, not Semibold:
+            // same inverse weight-size law as the page title.
             let (size, lh) = if compact {
                 (22.0, 26.0 / 22.0)
             } else {
                 (28.0, 32.0 / 28.0)
             };
-            let vstyle = sans(size, Weight::SEMIBOLD, t.ink).line_height(lh);
+            let vstyle = sans(size, Weight::MEDIUM, t.ink).line_height(lh);
             let top = if compact {
                 r.y + 46.0 + (26.0 - size * lh) / 2.0
             } else {

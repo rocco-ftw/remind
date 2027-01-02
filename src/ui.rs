@@ -3872,34 +3872,9 @@ impl Ui {
 
         let t = self.theme;
         let search_hot = matches!(self.hover, Some(Action::Search(_)));
-        if self.search_focus {
-            let outer = R::new(
-                l.search.x - 2.0,
-                l.search.y - 2.0,
-                l.search.w + 4.0,
-                l.search.h + 4.0,
-            );
-            c.fill_ring_rr(
-                snapped(outer, c.scale),
-                10.0,
-                snapped(l.search, c.scale),
-                8.0,
-                t.focus_soft,
-            );
-            let ring_outer = R::new(
-                l.search.x - 2.0,
-                l.search.y - 2.0,
-                l.search.w + 4.0,
-                l.search.h + 4.0,
-            );
-            c.fill_ring_rr(
-                snapped(ring_outer, c.scale),
-                10.0,
-                snapped(l.search, c.scale),
-                8.0,
-                t.ring,
-            );
-        }
+        // Focus = 1px ring-colored border only. The old halo + 2px
+        // offset solid ring read as a thick outline; the border swap
+        // is enough (ring token is ≥3:1 on both themes).
         boxed(
             c,
             l.search,
@@ -3907,7 +3882,9 @@ impl Ui {
             // Solid fill: a translucent wash let the header gradient
             // bleed through and read as a washed-out gray field.
             t.raise,
-            if self.search_focus || search_hot {
+            if self.search_focus {
+                t.ring
+            } else if search_hot {
                 t.line_strong
             } else {
                 t.line

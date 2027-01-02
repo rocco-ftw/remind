@@ -200,9 +200,4 @@ impl Theme {
             (rgba(255, 255, 255, 0.98), rgba(244, 244, 246, 0.99)),
         )
     }
-
-    /// `inset 0 1px 0` highlight on panels and popups.
-    pub fn inset_highlight(&self) -> Color {
-        self.duo(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.9))
-    }
 }

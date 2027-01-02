@@ -1369,18 +1369,6 @@ fn fade(c: Color, a: f32) -> Color {
     )
 }
 
-/// Source-over of a straight-alpha color on an opaque color.
-fn over(fg: Color, bg: Color) -> Color {
-    let a = fg.alpha();
-    let mix = |f: f32, b: f32| f * a + b * (1.0 - a);
-    Color::from_rgba8(
-        (mix(fg.red(), bg.red()) * 255.0).round() as u8,
-        (mix(fg.green(), bg.green()) * 255.0).round() as u8,
-        (mix(fg.blue(), bg.blue()) * 255.0).round() as u8,
-        255,
-    )
-}
-
 /// Component-wise mix of two opaque colors.
 fn lerp_color(a: Color, b: Color, k: f32) -> Color {
     let k = k.clamp(0.0, 1.0);
@@ -3146,9 +3134,18 @@ impl Ui {
         dl.snooze = R::new(ox + 32.0, y, cw - 32.0, 38.0);
         y += 38.0 + gap + 4.0;
 
-        let half = (cw - 9.0) / 2.0;
-        dl.save = R::new(ox, y, half, 36.0);
-        dl.cancel = R::new(ox + half + 9.0, y, half, 36.0);
+        let save_w = 28.0
+            + self
+                .text
+                .measure("Save", &sans_control(13.5, Weight::MEDIUM, t.ink), scale)
+                .width;
+        let cancel_w = 28.0
+            + self
+                .text
+                .measure("Cancel", &sans_control(13.5, Weight::MEDIUM, t.ink), scale)
+                .width;
+        dl.save = R::new(ox + cw - save_w, y, save_w, 36.0);
+        dl.cancel = R::new(ox + cw - save_w - 9.0 - cancel_w, y, cancel_w, 36.0);
 
         if let Some(k) = d.menu {
             let anchor = if k == 0 { dl.sound } else { dl.snooze };
@@ -5026,7 +5023,7 @@ impl Ui {
             c,
             t,
             r,
-            10.0,
+            8.0,
             t.wash(if focused { 0.04 } else { 0.024 }),
             focused,
         );
@@ -5099,8 +5096,8 @@ impl Ui {
         let t = self.theme;
         c.drop_shadow(cal.panel, 0.0, 14.0, 34.0, -14.0, rgba(0, 0, 0, 0.9));
         let ps = snapped(cal.panel, c.scale);
-        c.fill_rr(ps, 12.0, t.popover());
-        c.fill_ring_rr(ps, 12.0, ps.inset(1.0), 11.0, t.line_strong);
+        c.fill_rr(ps, 10.0, t.popover());
+        c.fill_ring_rr(ps, 10.0, ps.inset(1.0), 9.0, t.line_strong);
 
         let title = sans_control(13.5, Weight::MEDIUM, t.ink);
         self.text.draw_center(
@@ -5208,7 +5205,7 @@ impl Ui {
             c,
             t,
             r,
-            10.0,
+            8.0,
             t.wash(if focused { 0.04 } else { 0.024 }),
             focused,
         );
@@ -5366,7 +5363,7 @@ impl Ui {
         button_chrome_primary(
             c,
             r,
-            12.0,
+            8.0,
             top,
             bottom,
             if hovered {
@@ -5417,25 +5414,13 @@ impl Ui {
 
         // Panel gradient, 1px border, inset line.
         let sr = snapped(dl.panel, c.scale);
-        let rad = snap(20.0, c.scale);
         let (dlg_top, dlg_bot) = t.dialog_grad();
         let grad = |k: f32| lerp_color(dlg_top, dlg_bot, k);
         // Chrome composites the horizontal border rows against the mirrored
         // end of the gradient (background-origin is the padding box), so the
         // rows are painted after the ring instead of under it.
-        gradient_panel(
-            c,
-            dl.panel,
-            rad,
-            (rad - 1.0).max(0.0),
-            rad,
-            dlg_top,
-            dlg_bot,
-            t.line_strong,
-            Some(over(t.line_strong, grad(1.0))),
-            Some(over(t.line_strong, grad(0.0))),
-            t.inset_highlight(),
-        );
+        let _ = &grad;
+        boxed(c, dl.panel, 12.0, t.popover(), t.line_strong);
 
         // The scrollport is the padding box (panel inset by its 1px border).
         let stride = c.width() as usize * 4;
@@ -5465,8 +5450,8 @@ impl Ui {
             let hovered = self.hover == Some(Action::DlgDelete);
             let sr2 = snapped(r, c.scale);
             if dlg.armed {
-                c.fill_rr(sr2, 9.0, t.red_bg);
-                c.fill_ring_rr(sr2, 9.0, sr2.inset(1.0), 8.0, rgba(255, 120, 125, 0.35));
+                c.fill_rr(sr2, 8.0, t.red_bg);
+                c.fill_ring_rr(sr2, 8.0, sr2.inset(1.0), 7.0, rgba(255, 120, 125, 0.35));
                 icons::draw(
                     c,
                     "trash",
@@ -5485,8 +5470,8 @@ impl Ui {
                 );
             } else {
                 if hovered {
-                    c.fill_rr(sr2, 9.0, t.hover);
-                    c.fill_ring_rr(sr2, 9.0, sr2.inset(1.0), 8.0, rgba(255, 120, 125, 0.32));
+                    c.fill_rr(sr2, 8.0, t.hover);
+                    c.fill_ring_rr(sr2, 8.0, sr2.inset(1.0), 7.0, rgba(255, 120, 125, 0.32));
                 }
                 icons::draw(
                     c,
@@ -5532,8 +5517,8 @@ impl Ui {
         }
         for (i, &r) in dl.digit.iter().enumerate() {
             let sr2 = snapped(r, c.scale);
-            c.fill_rr(sr2, 12.0, t.wash(0.03));
-            c.fill_ring_rr(sr2, 12.0, sr2.inset(1.0), 11.0, t.line);
+            c.fill_rr(sr2, 8.0, t.wash(0.03));
+            c.fill_ring_rr(sr2, 8.0, sr2.inset(1.0), 7.0, t.line);
             let top = r.y + 1.0 + (58.0 - 42.0) / 2.0;
             if i == 2 {
                 let style = sans_control(18.0, Weight::MEDIUM, t.muted)
@@ -5679,12 +5664,12 @@ impl Ui {
             ] {
                 let hovered = self.hover == Some(action);
                 let sr2 = snapped(r, c.scale);
-                c.fill_rr(sr2, 14.0, if on { t.btn_bg } else { t.wash(0.02) });
+                c.fill_rr(sr2, 8.0, if on { t.btn_bg } else { t.wash(0.02) });
                 c.fill_ring_rr(
                     sr2,
-                    14.0,
+                    8.0,
                     sr2.inset(1.0),
-                    13.0,
+                    7.0,
                     if on {
                         t.btn_bg
                     } else if hovered {
@@ -5728,12 +5713,12 @@ impl Ui {
             let on = dlg.days[i];
             let hovered = self.hover == Some(Action::DlgDay(i as u8));
             let sr2 = snapped(*r, c.scale);
-            c.fill_rr(sr2, 10.0, if on { t.btn_bg } else { t.wash(0.02) });
+            c.fill_rr(sr2, 8.0, if on { t.btn_bg } else { t.wash(0.02) });
             c.fill_ring_rr(
                 sr2,
-                10.0,
+                8.0,
                 sr2.inset(1.0),
-                9.0,
+                7.0,
                 if on {
                     t.btn_bg
                 } else if hovered {
@@ -5782,8 +5767,8 @@ impl Ui {
         let play_hover = self.hover == Some(Action::DlgPlay);
         let play = snapped(dl.play, c.scale);
         if play_hover {
-            c.fill_rr(play, 9.0, t.hover);
-            c.fill_ring_rr(play, 9.0, play.inset(1.0), 8.0, t.line);
+            c.fill_rr(play, 8.0, t.hover);
+            c.fill_ring_rr(play, 8.0, play.inset(1.0), 7.0, t.line);
         }
         icons::draw(
             c,
@@ -5837,8 +5822,8 @@ impl Ui {
         if let Some((menu, items)) = &dl.menu {
             c.drop_shadow(*menu, 0.0, 14.0, 34.0, -14.0, rgba(0, 0, 0, 0.9));
             let ms = snapped(*menu, c.scale);
-            c.fill_rr(ms, 10.0, t.popover());
-            c.fill_ring_rr(ms, 10.0, ms.inset(1.0), 9.0, t.line_strong);
+            c.fill_rr(ms, 8.0, t.popover());
+            c.fill_ring_rr(ms, 8.0, ms.inset(1.0), 7.0, t.line_strong);
             for (i, r) in items.iter().enumerate() {
                 let hovered = self.hover == Some(Action::DlgMenu(i as u8));
                 let chosen = if dl.menu_kind == 0 {
@@ -5880,12 +5865,12 @@ impl Ui {
     fn select_box(&mut self, c: &mut Canvas, r: R, label: &str, hovered: bool) {
         let t = self.theme;
         let sr = snapped(r, c.scale);
-        c.fill_rr(sr, 10.0, t.wash(0.024));
+        c.fill_rr(sr, 8.0, t.wash(0.024));
         c.fill_ring_rr(
             sr,
-            10.0,
+            8.0,
             sr.inset(1.0),
-            9.0,
+            7.0,
             if hovered { t.wash(0.14) } else { t.line },
         );
         let style = sans_control(14.0, Weight::NORMAL, t.faint).line_height(1.5);
@@ -6148,7 +6133,7 @@ impl Ui {
             } else {
                 (t.primary_top(), t.primary_bottom())
             };
-            let rad = snap(10.0, c.scale);
+            let rad = snap(8.0, c.scale);
             button_chrome_primary(
                 c,
                 r,
@@ -6165,9 +6150,9 @@ impl Ui {
             button_chrome_plain(
                 c,
                 r,
-                10.0,
+                8.0,
                 t.wash(if hovered { 0.06 } else { 0.02 }),
-                if hovered { t.wash(0.22) } else { t.line_strong },
+                if hovered { t.wash(0.22) } else { t.line },
             );
         }
         let fg = if primary { Color::WHITE } else { t.ink };

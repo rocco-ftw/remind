@@ -3859,7 +3859,9 @@ impl Ui {
             c,
             l.search,
             8.0,
-            t.wash(0.02),
+            // Solid fill: a translucent wash let the header gradient
+            // bleed through and read as a washed-out gray field.
+            t.raise,
             if self.search_focus || search_hot {
                 t.line_strong
             } else {

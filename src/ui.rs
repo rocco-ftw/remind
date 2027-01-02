@@ -3898,7 +3898,8 @@ impl Ui {
                     20.0,
                 );
                 boxed(c, chip, 5.0, t.wash(0.05), t.line);
-                self.text.draw(c, chip.x + 7.0, chip.y + 1.0, "Ctrl F", &hs);
+                self.text
+                    .draw_centered_cap(c, chip.x + 7.0, chip, "Ctrl F", &hs);
             }
         } else {
             // Inner width: text starts after the icon, ends 13px before the

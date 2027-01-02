@@ -3875,7 +3875,7 @@ impl Ui {
             // ⌘K-style shortcut hint at the field's right edge.
             if show_chip {
                 let hs = sans_control(10.5, Weight::MEDIUM, t.faint);
-                let tw = self.text.measure("Ctrl F", &hs, c.scale).width;
+                let tw = self.text.measure("\u{2318}F", &hs, c.scale).width;
                 let chip = R::new(
                     l.search.right() - 10.0 - (tw + 14.0),
                     l.search.y + (l.search.h - 20.0) / 2.0,
@@ -3884,7 +3884,7 @@ impl Ui {
                 );
                 boxed(c, chip, 5.0, t.wash(0.05), t.line);
                 self.text
-                    .draw_centered_cap(c, chip.x + 7.0, chip, "Ctrl F", &hs);
+                    .draw_centered_cap(c, chip.x + 7.0, chip, "\u{2318}F", &hs);
             }
         } else {
             // Inner width: text starts after the icon, ends 13px before the

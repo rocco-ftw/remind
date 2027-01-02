@@ -5822,8 +5822,25 @@ impl Ui {
                 } else {
                     dlg.snooze == i
                 };
-                if hovered {
+                // Selected ≠ hovered: checkmark + select background is
+                // the committed value; hover/active is a lighter wash.
+                // Reserve the check slot in every row (no label shift).
+                // "Custom file…" is a separate action: divider above it.
+                if dl.menu_kind == 0 && i == SOUNDS.len() {
+                    c.hline(r.x + 6.0, r.y, r.w - 12.0, t.line);
+                }
+                if chosen {
                     c.fill_rr(*r, 7.0, t.select);
+                    icons::draw(
+                        c,
+                        "check",
+                        r.x + 10.0,
+                        r.y + (32.0 - 13.0) / 2.0,
+                        13.0,
+                        t.ink,
+                    );
+                } else if hovered {
+                    c.fill_rr(*r, 7.0, t.wash(0.05));
                 }
                 let label = if dl.menu_kind == 0 {
                     if i >= SOUNDS.len() {
@@ -5844,7 +5861,7 @@ impl Ui {
                     if chosen || hovered { t.ink } else { t.muted },
                 );
                 self.text
-                    .draw(c, r.x + 10.0, r.y + (32.0 - 20.25) / 2.0, &label, &style);
+                    .draw(c, r.x + 32.0, r.y + (32.0 - 20.25) / 2.0, &label, &style);
             }
         }
 

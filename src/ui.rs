@@ -6228,13 +6228,5 @@ impl Ui {
 /// (The old Resend-style blue ray stack read as a blue light in the
 /// background and fought the flat dashboard surfaces; removed.)
 fn paint_chrome(pixmap: &mut Pixmap, _w: u32, _h: u32, _scale: f32, t: &Theme, _stacked: bool) {
-    let r = (t.bg.red() * 255.0).round() as u8;
-    let g = (t.bg.green() * 255.0).round() as u8;
-    let b = (t.bg.blue() * 255.0).round() as u8;
-    for px in pixmap.data_mut().chunks_exact_mut(4) {
-        px[0] = r;
-        px[1] = g;
-        px[2] = b;
-        px[3] = 255;
-    }
+    pixmap.fill(t.bg);
 }

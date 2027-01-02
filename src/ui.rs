@@ -813,6 +813,7 @@ pub struct SettingsForm {
 pub struct Layout {
     pub brand: R,
     pub nav_dash: R,
+    pub nav_views: Vec<(Tab, R)>,
     pub nav_settings: R,
     pub tags: Vec<(String, R)>,
     pub next_block: Option<R>,
@@ -951,6 +952,11 @@ impl Layout {
         }
         if self.nav_dash.contains(x, y) {
             return Some(Action::Dashboard);
+        }
+        for (tab, r) in &self.nav_views {
+            if r.contains(x, y) {
+                return Some(Action::Tab(*tab));
+            }
         }
         if self.nav_settings.contains(x, y) {
             return Some(Action::Settings);
@@ -2315,20 +2321,30 @@ impl Ui {
             l.brand = R::new(12.0, 14.0, 219.0, 38.0);
             let nav_dash_y = 14.0 + 38.0 + 16.0 + 2.0;
             l.nav_dash = R::new(12.0, nav_dash_y, 219.0, 34.0);
-            l.nav_settings = R::new(12.0, nav_dash_y + 34.0 + 2.0, 219.0, 34.0);
+
+            // Views section (dashboard-style sidebar): the four tabs as
+            // nav rows with live counts. Label sits 24px above row 1.
+            let mut vy = nav_dash_y + 34.0 + 14.0 + 24.0;
+            for tab in Tab::ALL {
+                l.nav_views.push((tab, R::new(12.0, vy, 219.0, 34.0)));
+                vy += 34.0 + 2.0;
+            }
+
+            // Settings pinned above the next-reminder card at the bottom.
+            let has_next = self.reminders.iter().any(|r| !r.fired);
+            let next_h = if has_next { 56.0 } else { 0.0 };
+            if has_next {
+                l.next_block = Some(R::new(12.0, h - 14.0 - next_h, 219.0, next_h));
+            }
+            let settings_y = h - 14.0 - next_h - if has_next { 8.0 } else { 0.0 } - 34.0;
+            l.nav_settings = R::new(12.0, settings_y, 219.0, 34.0);
 
             if !tags.is_empty() {
-                let mut y = l.nav_settings.bottom() + 2.0 + 22.0 + 15.75 + 6.0 + 2.0;
+                let mut y = vy + 14.0 + 15.75 + 6.0;
                 for name in tags {
                     l.tags.push((name, R::new(12.0, y, 219.0, 34.0)));
                     y += 34.0 + 2.0;
                 }
-            }
-
-            let has_next = self.reminders.iter().any(|r| !r.fired);
-            if has_next {
-                let block_h = 1.0 + 14.0 + 15.75 + 3.0 + 19.5 + 3.0 + 18.0 + 4.0;
-                l.next_block = Some(R::new(12.0, h - 14.0 - block_h, 219.0, block_h));
             }
         }
 
@@ -3549,7 +3565,9 @@ impl Ui {
         }
 
         let active = !self.view_settings;
-        nav_pill(c, t, l.nav_dash, active, hover == Some(Action::Dashboard));
+        // Fill belongs to the active Views row; Dashboard keeps only
+        // the ink label so two rows never highlight at once.
+        nav_pill(c, t, l.nav_dash, false, hover == Some(Action::Dashboard));
         self.nav_row(
             c,
             l.nav_dash,
@@ -3559,6 +3577,43 @@ impl Ui {
             active,
         );
 
+        // Views section: the four tabs as nav rows with live counts.
+        let st = self.stats(now);
+        let section_label = sans(10.5, Weight::MEDIUM, t.faint).tracking(0.12);
+        if let Some((_, first)) = l.nav_views.first() {
+            self.text
+                .draw(c, 21.0, first.y - 24.0, "VIEWS", &section_label);
+        }
+        for (tab, r) in &l.nav_views {
+            let row_active = !self.view_settings && self.tab == *tab;
+            nav_pill(c, t, *r, row_active, hover == Some(Action::Tab(*tab)));
+            let (icon, count) = match tab {
+                Tab::Upcoming => ("clock", st.upcoming),
+                Tab::Today => ("calendar", st.today),
+                Tab::Done => ("check", st.done),
+                Tab::All => ("layers", st.total),
+            };
+            self.nav_row(c, *r, icon, tab.label(), Some(count), row_active);
+        }
+
+        if !l.tags.is_empty() {
+            if let Some((_, first)) = l.tags.first() {
+                self.text
+                    .draw(c, 21.0, first.y - 24.0, "TAGS", &section_label);
+            }
+            for (name, r) in &l.tags {
+                let count = self
+                    .reminders
+                    .iter()
+                    .filter(|x| x.tags.contains(name))
+                    .count();
+                let on = hover == Some(Action::Tag(name.clone()));
+                nav_pill(c, t, *r, false, on);
+                self.nav_row(c, *r, "tag", name, Some(count), false);
+            }
+        }
+
+        // Settings pinned above the next-reminder card.
         let settings_active = self.view_settings;
         nav_pill(
             c,
@@ -3576,22 +3631,6 @@ impl Ui {
             settings_active,
         );
 
-        if !l.tags.is_empty() {
-            let label_style = sans(10.5, Weight::MEDIUM, t.faint).tracking(0.12);
-            let label_y = l.nav_settings.bottom() + 2.0 + 22.0;
-            self.text.draw(c, 12.0 + 9.0, label_y, "TAGS", &label_style);
-            for (name, r) in &l.tags {
-                let count = self
-                    .reminders
-                    .iter()
-                    .filter(|x| x.tags.contains(name))
-                    .count();
-                let on = hover == Some(Action::Tag(name.clone()));
-                nav_pill(c, t, *r, false, on);
-                self.nav_row(c, *r, "tag", name, Some(count), false);
-            }
-        }
-
         if let (Some(r), Some(next)) = (
             l.next_block,
             self.reminders
@@ -3599,25 +3638,20 @@ impl Ui {
                 .filter(|r| !r.fired)
                 .min_by_key(|r| r.due),
         ) {
-            c.hline(r.x + 10.0, r.y, r.w - 20.0, t.line);
-            let label = sans(10.5, Weight::NORMAL, t.faint).tracking(0.12);
-            self.text
-                .draw(c, r.x + 10.0, r.y + 1.0 + 14.0, "NEXT REMINDER", &label);
+            boxed(c, r, 10.0, t.wash(0.02), t.line);
+            let av = R::new(r.x + 10.0, r.y + (r.h - 32.0) / 2.0, 32.0, 32.0);
+            boxed(c, av, 8.0, t.wash(0.05), t.line);
+            icons::draw(c, "bell", av.x + 8.0, av.y + 8.0, 16.0, t.muted);
             let msg = sans(13.0, Weight::MEDIUM, t.ink)
                 .ellipsis(true)
-                .max_width(r.w - 20.0);
-            self.text.draw(
-                c,
-                r.x + 10.0,
-                r.y + 1.0 + 14.0 + 15.75 + 3.0,
-                &next.message,
-                &msg,
-            );
+                .max_width(r.w - 64.0);
+            self.text
+                .draw(c, r.x + 52.0, r.y + 9.0, &next.message, &msg);
             let rel_style = sans(12.0, Weight::NORMAL, t.muted);
             self.text.draw(
                 c,
-                r.x + 10.0,
-                r.y + 1.0 + 14.0 + 15.75 + 3.0 + 19.5 + 3.0,
+                r.x + 52.0,
+                r.y + 9.0 + 19.5,
                 &rel(next.due, now),
                 &rel_style,
             );

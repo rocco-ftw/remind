@@ -821,6 +821,8 @@ pub struct Layout {
     /// Content box of `.page-head` (inside its horizontal padding).
     pub header: R,
     pub h1_size: f32,
+    /// Topbar height above the page head (0 when stacked).
+    pub topbar_h: f32,
     pub lede: bool,
     pub search: R,
     pub btn_test: R,
@@ -2232,12 +2234,46 @@ impl Ui {
                         .width
                 })
                 .fold(0.0f32, f32::max);
+        // Topbar (breadcrumb left, search middle, actions right) is
+        // used when the middle span fits a usable search field;
+        // otherwise the classic header row (actions beside/below the
+        // title) takes over.
+        let crumb_style = sans_control(12.5, Weight::MEDIUM, self.theme.muted);
+        let crumb_w = if stacked {
+            0.0
+        } else {
+            24.0 + 6.0
+                + self.text.measure("Remind", &crumb_style, scale).width
+                + 8.0
+                + 8.0
+                + 24.0
+                + 6.0
+                + self
+                    .text
+                    .measure(
+                        if self.view_settings {
+                            "Settings"
+                        } else {
+                            "Dashboard"
+                        },
+                        &crumb_style,
+                        scale,
+                    )
+                    .width
+        };
+        // In topbar mode Test/Pause collapse to icon-only (36px), which
+        // frees ~120px for the search field at the default window size.
+        let right_total = 36.0 + 9.0 + 36.0 + 9.0 + new_w;
+        let mid_avail = header_w - crumb_w - 32.0 - right_total;
+        let use_topbar = !stacked && mid_avail >= 150.0;
+
         let lede_h = if compact_head || self.view_settings {
             0.0
         } else {
             8.0 + 14.5 * 1.5
         };
         let actions_below = !stacked
+            && !use_topbar
             && !self.view_settings
             && heading_w > 0.0
             && 120.0 + 9.0 + test_w + 9.0 + pause_w + 9.0 + new_w > header_w - heading_w - 16.0;
@@ -2249,7 +2285,8 @@ impl Ui {
             h1_lh + lede_h
         };
         let head_h = head_pad_top + head_content_h + head_pad_bottom + 1.0;
-        let head_y = if stacked { STACK_TOP } else { 0.0 };
+        let topbar_h = if stacked { 0.0 } else { 52.0 };
+        let head_y = if stacked { STACK_TOP } else { topbar_h };
         let scroll_y = head_y + head_h;
 
         let mut l = Layout {
@@ -2257,6 +2294,7 @@ impl Ui {
             head: R::new(main_x, head_y, main_w, head_h),
             header: R::new(header_x, head_y + head_pad_top, header_w, head_content_h),
             h1_size,
+            topbar_h,
             lede: !stacked && !compact_head && !self.view_settings,
             compact_stats,
             ..Layout::default()
@@ -2373,7 +2411,9 @@ impl Ui {
         // -------------------------------------------------------------- header
         // `box-sizing: border-box`: the 1px borders sit outside the 15px padding.
         // (`test_w`/`new_w` were measured above, beside the heading width.)
-        let mut search_w = if stacked {
+        let mut search_w = if use_topbar {
+            mid_avail.min(420.0)
+        } else if stacked {
             (header_w - 18.0 - test_w - pause_w - new_w).max(0.0)
         } else if compact_head {
             196.0
@@ -2392,12 +2432,16 @@ impl Ui {
             search_w = search_w.min((header_w - 18.0 - test_w - pause_w - new_w).max(0.0));
         }
         let total = search_w + 9.0 + test_w + 9.0 + pause_w + 9.0 + new_w;
-        let ax = if stacked || actions_below {
+        let ax = if use_topbar {
+            header_x + crumb_w + 16.0
+        } else if stacked || actions_below {
             header_x
         } else {
             (header_x + header_w - total).max(header_x)
         };
-        let ay = if stacked {
+        let ay = if use_topbar {
+            head_y - topbar_h + (topbar_h - 36.0) / 2.0
+        } else if stacked {
             l.header.y + h1_lh + 14.0
         } else if actions_below {
             l.header.y + h1_lh + lede_h + 14.0
@@ -2407,8 +2451,10 @@ impl Ui {
             l.header.y + head_content_h - 36.0
         };
         l.search = R::new(ax, ay, search_w, 36.0);
-        l.btn_test = R::new(l.search.right() + 9.0, ay, test_w, 36.0);
-        l.btn_pause = R::new(l.btn_test.right() + 9.0, ay, pause_w, 36.0);
+        let tw = if use_topbar { 36.0 } else { test_w };
+        let pw = if use_topbar { 36.0 } else { pause_w };
+        l.btn_test = R::new(l.search.right() + 9.0, ay, tw, 36.0);
+        l.btn_pause = R::new(l.btn_test.right() + 9.0, ay, pw, 36.0);
         l.btn_new = R::new(l.btn_pause.right() + 9.0, ay, new_w, 36.0);
 
         l.scroll = R::new(main_x, scroll_y, main_w, (h - scroll_y).max(0.0));
@@ -3702,7 +3748,51 @@ impl Ui {
 
     // ----------------------------------------------------------------- header
 
+    /// Breadcrumb topbar (Fintrack-style): icon-box + section ›
+    /// icon-box + page, hairline along the bottom. Painted in both
+    /// views; search/actions only exist on the dashboard path.
+    fn draw_topbar(&mut self, c: &mut Canvas, l: &Layout) {
+        if l.topbar_h <= 0.0 {
+            return;
+        }
+        let t = self.theme;
+        let bar = R::new(l.head.x, l.head.y - l.topbar_h, l.head.w, l.topbar_h);
+        c.hline(bar.x, bar.bottom() - 1.0, bar.w, t.line);
+        let cy = bar.y + bar.h / 2.0;
+        let mut x = l.header.x;
+        let first = sans_control(12.5, Weight::NORMAL, t.muted);
+        let second_style = sans_control(12.5, Weight::MEDIUM, t.ink);
+        for (icon, label, style) in [
+            ("layers", "Remind", &first),
+            (
+                if self.view_settings {
+                    "sliders"
+                } else {
+                    "grid"
+                },
+                if self.view_settings {
+                    "Settings"
+                } else {
+                    "Dashboard"
+                },
+                &second_style,
+            ),
+        ] {
+            let bx = R::new(x, cy - 12.0, 24.0, 24.0);
+            boxed(c, bx, 7.0, t.wash(0.04), t.line);
+            icons::draw(c, icon, bx.x + 5.5, bx.y + 5.5, 13.0, t.muted);
+            let tw = self.text.measure(label, style, c.scale).width;
+            self.text.draw(c, bx.right() + 6.0, cy - 8.5, label, style);
+            x = bx.right() + 6.0 + tw + 8.0;
+            if label == "Remind" {
+                self.text.draw(c, x, cy - 8.5, "\u{203a}", &first);
+                x += 16.0;
+            }
+        }
+    }
+
     fn draw_header(&mut self, c: &mut Canvas, l: &Layout) {
+        self.draw_topbar(c, l);
         let t = self.theme;
         let style = serif(l.h1_size, t.ink).line_height(1.02);
         self.text
@@ -3729,9 +3819,9 @@ impl Ui {
             );
             c.fill_ring_rr(
                 snapped(outer, c.scale),
-                14.0,
+                10.0,
                 snapped(l.search, c.scale),
-                12.0,
+                8.0,
                 t.focus_soft,
             );
             let ring_outer = R::new(
@@ -3742,16 +3832,16 @@ impl Ui {
             );
             c.fill_ring_rr(
                 snapped(ring_outer, c.scale),
-                14.0,
+                10.0,
                 snapped(l.search, c.scale),
-                12.0,
+                8.0,
                 t.ring,
             );
         }
         boxed(
             c,
             l.search,
-            12.0,
+            8.0,
             t.wash(0.02),
             if self.search_focus || search_hot {
                 t.line_strong
@@ -3773,8 +3863,23 @@ impl Ui {
         let style = sans_control(13.5, Weight::NORMAL, t.ink);
         let mut caret_rel = 0.0f32;
         if self.search.text.is_empty() {
-            let ph = sans_control(13.5, Weight::NORMAL, t.faint);
+            let ph = sans_control(13.5, Weight::NORMAL, t.faint)
+                .ellipsis(true)
+                .max_width((l.search.w - 110.0).max(40.0));
             self.text.draw(c, text_x, text_y, "Search", &ph);
+            // ⌘K-style shortcut hint at the field's right edge.
+            if l.topbar_h > 0.0 && !self.search_focus {
+                let hs = sans_control(10.5, Weight::MEDIUM, t.faint);
+                let tw = self.text.measure("Ctrl F", &hs, c.scale).width;
+                let chip = R::new(
+                    l.search.right() - 10.0 - (tw + 14.0),
+                    l.search.y + 8.0,
+                    tw + 14.0,
+                    20.0,
+                );
+                boxed(c, chip, 5.0, t.wash(0.05), t.line);
+                self.text.draw(c, chip.x + 7.0, chip.y + 1.0, "Ctrl F", &hs);
+            }
         } else {
             // Inner width: text starts after the icon, ends 13px before the
             // right edge, mirroring the field padding.
@@ -3809,22 +3914,39 @@ impl Ui {
             );
         }
 
-        self.button(
-            c,
-            l.btn_test,
-            "bell",
-            "Test",
-            false,
-            self.hover == Some(Action::Test),
-        );
-        self.button(
-            c,
-            l.btn_pause,
-            if self.paused { "play" } else { "pause" },
-            if self.paused { "Resume" } else { "Pause" },
-            self.paused,
-            self.hover == Some(Action::TogglePause),
-        );
+        if l.btn_test.w < 48.0 {
+            self.icon_button(
+                c,
+                l.btn_test,
+                "bell",
+                false,
+                self.hover == Some(Action::Test),
+            );
+            self.icon_button(
+                c,
+                l.btn_pause,
+                if self.paused { "play" } else { "pause" },
+                self.paused,
+                self.hover == Some(Action::TogglePause),
+            );
+        } else {
+            self.button(
+                c,
+                l.btn_test,
+                "bell",
+                "Test",
+                false,
+                self.hover == Some(Action::Test),
+            );
+            self.button(
+                c,
+                l.btn_pause,
+                if self.paused { "play" } else { "pause" },
+                if self.paused { "Resume" } else { "Pause" },
+                self.paused,
+                self.hover == Some(Action::TogglePause),
+            );
+        }
         self.button(
             c,
             l.btn_new,
@@ -3833,6 +3955,46 @@ impl Ui {
             true,
             self.hover == Some(Action::New),
         );
+    }
+
+    /// Icon-only header button (topbar mode): centered 16px glyph,
+    /// plain chrome or primary gradient when `primary` (paused state).
+    fn icon_button(&mut self, c: &mut Canvas, r: R, icon: &str, primary: bool, hovered: bool) {
+        let t = self.theme;
+        if primary {
+            button_chrome_primary(
+                c,
+                r,
+                8.0,
+                t.primary_top(),
+                t.primary_bottom(),
+                t.primary_border(),
+            );
+            icons::draw(
+                c,
+                icon,
+                r.x + (r.w - 16.0) / 2.0,
+                r.y + (r.h - 16.0) / 2.0,
+                16.0,
+                Color::WHITE,
+            );
+        } else {
+            button_chrome_plain(
+                c,
+                r,
+                8.0,
+                t.wash(if hovered { 0.06 } else { 0.02 }),
+                if hovered { t.wash(0.22) } else { t.line_strong },
+            );
+            icons::draw(
+                c,
+                icon,
+                r.x + (r.w - 16.0) / 2.0,
+                r.y + (r.h - 16.0) / 2.0,
+                16.0,
+                t.ink,
+            );
+        }
     }
 
     fn button(
@@ -4201,8 +4363,7 @@ impl Ui {
         }
 
         // --------------------------------------------------------------- tabs
-        // Text tabs: icon + label + count, accent underline under the
-        // active tab's icon+label (text-width, like the website nav).
+        // Text tabs: icon + label + count, pill-fill on the active tab.
         for (tab, r) in &l.tab_rects {
             let on = self.tab == *tab;
             let hovered = self.hover == Some(Action::Tab(*tab));
@@ -4213,6 +4374,15 @@ impl Ui {
                 Tab::Done => "check",
                 Tab::All => "layers",
             };
+            // Pill-fill active tab (Fintrack sub-nav style): filled
+            // rounded rect behind icon+label+count, hover gets a
+            // lighter wash. No underline.
+            let pill = R::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, 26.0);
+            if on {
+                c.fill_rr(snapped(pill, c.scale), 8.0, t.select);
+            } else if hovered {
+                c.fill_rr(snapped(pill, c.scale), 8.0, t.wash(0.04));
+            }
             icons::draw(
                 c,
                 icon,
@@ -4236,11 +4406,6 @@ impl Ui {
                 &n.to_string(),
                 &cs,
             );
-            if on {
-                let uw = 14.0 + 6.0 + m.width;
-                let sr = snapped(R::new(r.x + 8.0, r.y + 30.0, uw, 2.0), c.scale);
-                c.fill_rr(sr, 1.0, t.brand);
-            }
         }
 
         if let (Some(chip), Some(tag)) = (l.tag_chip, self.tag.clone()) {
@@ -4592,6 +4757,7 @@ impl Ui {
 
     fn draw_settings(&mut self, c: &mut Canvas, l: &Layout) {
         let Some(s) = l.settings.clone() else { return };
+        self.draw_topbar(c, l);
         let t = self.theme;
         let f = self.settings_form.clone();
 

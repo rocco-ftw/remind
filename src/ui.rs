@@ -3778,7 +3778,9 @@ impl Ui {
         let bar = R::new(l.head.x, l.head.y - l.topbar_h, l.head.w, l.topbar_h);
         c.hline(bar.x, bar.bottom() - 1.0, bar.w, t.line);
         let cy = bar.y + bar.h / 2.0;
-        let mut x = l.header.x;
+        // Align with the sidebar's 16px content inset, not the
+        // wider page pad used by the title/cards below.
+        let mut x = l.head.x + 16.0;
         let first = sans_control(12.5, Weight::NORMAL, t.muted);
         let second_style = sans_control(12.5, Weight::MEDIUM, t.ink);
         for (icon, label, style) in [

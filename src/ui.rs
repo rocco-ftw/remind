@@ -2155,7 +2155,7 @@ impl Ui {
         let pad = if stacked {
             16.0
         } else {
-            ((main_w - 1100.0) / 2.0).max(32.0)
+            ((main_w - 1600.0) / 2.0).max(32.0)
         };
         let header_x = main_x + pad;
         let header_w = (main_w - pad * 2.0).max(0.0);
@@ -2785,7 +2785,7 @@ impl Ui {
         let pad = if stacked {
             16.0
         } else {
-            ((client_w - 1100.0) / 2.0).max(32.0)
+            ((client_w - 1600.0) / 2.0).max(32.0)
         };
         let head_pad = if stacked { 16.0 } else { 32.0 };
         let form_x = main_x + pad;

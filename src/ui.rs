@@ -2471,7 +2471,8 @@ impl Ui {
         } else {
             l.header.y + head_content_h - 36.0
         };
-        l.search = R::new(ax, ay, search_w, 36.0);
+        // Search is 32px tall, optically centered against the 36px buttons.
+        l.search = R::new(ax, ay + 2.0, search_w, 32.0);
         let ew = if use_topbar { 36.0 } else { export_w };
         let tw = if use_topbar { 36.0 } else { test_w };
         let pw = if use_topbar { 36.0 } else { pause_w };
@@ -3912,31 +3913,38 @@ impl Ui {
                 t.line
             },
         );
-        let icon = 16.0;
+        let icon = 14.0;
         icons::draw(
             c,
             "search",
-            l.search.x + 13.0,
-            l.search.y + (36.0 - icon) / 2.0,
+            l.search.x + 11.0,
+            l.search.y + (l.search.h - icon) / 2.0,
             icon,
             t.faint,
         );
-        let text_x = l.search.x + 13.0 + icon + 8.0;
-        let text_y = l.search.y + (36.0 - 20.25) / 2.0;
+        let text_x = l.search.x + 11.0 + icon + 7.0;
+        let text_y = l.search.y + (l.search.h - 20.25) / 2.0;
         let style = sans_control(13.5, Weight::NORMAL, t.ink);
         let mut caret_rel = 0.0f32;
         if self.search.text.is_empty() {
+            // Shortcut hint yields when the field is too narrow for
+            // both the placeholder and the chip at readable widths.
+            let show_chip = l.topbar_h > 0.0 && !self.search_focus && l.search.w >= 210.0;
             let ph = sans_control(13.5, Weight::NORMAL, t.faint)
                 .ellipsis(true)
-                .max_width((l.search.w - 110.0).max(40.0));
-            self.text.draw(c, text_x, text_y, "Search", &ph);
+                .max_width(
+                    (l.search.w - (text_x - l.search.x) - if show_chip { 68.0 } else { 13.0 })
+                        .max(40.0),
+                );
+            self.text
+                .draw(c, text_x, text_y, "Search reminders...", &ph);
             // ⌘K-style shortcut hint at the field's right edge.
-            if l.topbar_h > 0.0 && !self.search_focus {
+            if show_chip {
                 let hs = sans_control(10.5, Weight::MEDIUM, t.faint);
                 let tw = self.text.measure("Ctrl F", &hs, c.scale).width;
                 let chip = R::new(
                     l.search.right() - 10.0 - (tw + 14.0),
-                    l.search.y + 8.0,
+                    l.search.y + (l.search.h - 20.0) / 2.0,
                     tw + 14.0,
                     20.0,
                 );
@@ -3973,7 +3981,12 @@ impl Ui {
         }
         if self.search_focus && self.caret_on() {
             c.fill(
-                R::new(text_x + caret_rel, l.search.y + 9.0, 1.0, 18.0),
+                R::new(
+                    text_x + caret_rel,
+                    l.search.y + (l.search.h - 18.0) / 2.0,
+                    1.0,
+                    18.0,
+                ),
                 t.ink,
             );
         }

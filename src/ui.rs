@@ -3876,25 +3876,32 @@ impl Ui {
                 .draw(c, text_x, text_y, "Search reminders...", &ph);
             // ⌘K-style shortcut hint at the field's right edge.
             if show_chip {
+                // ⌘ is drawn as a vector icon, not a text glyph:
+                // U+2318 is absent from Inter/Segoe UI, and shaped
+                // fallback runs overlap the following F in cosmic-text
+                // even with correct advances (verified via cmap/hmtx).
+                // Icon + separate F text is deterministic.
                 let hs = sans_control(10.5, Weight::MEDIUM, t.faint);
-                let tw = self.text.measure("\u{2318}F", &hs, c.scale).width;
+                let tw = self.text.measure("F", &hs, c.scale).width;
+                let content_w = 11.0 + 3.0 + tw;
                 let chip = R::new(
-                    l.search.right() - 10.0 - (tw + 18.0),
+                    l.search.right() - 10.0 - (content_w + 16.0),
                     l.search.y + (l.search.h - 20.0) / 2.0,
-                    tw + 18.0,
+                    content_w + 16.0,
                     20.0,
                 );
                 boxed(c, chip, 5.0, t.wash(0.05), t.line);
-                // Centered, not left-aligned: the ⌘ glyph comes from a
-                // fallback font whose advance differs from the measured
-                // Inter width, so left-aligned text crowds the edge.
-                self.text.draw_centered_cap(
+                let start_x = chip.x + (chip.w - content_w) / 2.0;
+                icons::draw(
                     c,
-                    chip.x + (chip.w - tw) / 2.0,
-                    chip,
-                    "\u{2318}F",
-                    &hs,
+                    "command",
+                    start_x,
+                    chip.y + (chip.h - 11.0) / 2.0,
+                    11.0,
+                    t.faint,
                 );
+                self.text
+                    .draw_centered_cap(c, start_x + 14.0, chip, "F", &hs);
             }
         } else {
             // Inner width: text starts after the icon, ends 13px before the

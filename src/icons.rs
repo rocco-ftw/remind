@@ -31,6 +31,9 @@ pub fn path_data(name: &str) -> Option<&'static str> {
         "alert" => "M12 4l9 16H3zM12 10v4M12 17h.01",
         "repeat" => "M17 2l3 3-3 3M4 11V9a4 4 0 014-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 01-4 4H4",
         "export" => "M12 15V4M7.5 8L12 3.5 16.5 8M4 15v4a1 1 0 001 1h14a1 1 0 001-1v-4",
+        // Feather "command": drawn as strokes because U+2318 text
+        // shaping overlaps the following glyph in cosmic-text.
+        "command" => "M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z",
         _ => return None,
     })
 }

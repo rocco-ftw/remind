@@ -2503,8 +2503,11 @@ impl Ui {
 
         l.queue = R::new(content_x, queue_top, content_w, 71.5);
 
+        // Text tabs (Fintrack sub-nav style): icon + label + count,
+        // generous hit rects, no shell. Width = 8 pad + 14 icon + 6gap
+        // + label + 6gap + count + 8 pad.
         let mut sum_bw = 0.0;
-        let mut sx = content_x + 4.0;
+        let mut sx = content_x;
         for tab in Tab::ALL {
             let lw = self
                 .text
@@ -2523,13 +2526,13 @@ impl Ui {
                     scale,
                 )
                 .width;
-            let bw = 22.0 + lw + 6.0 + cw2;
+            let bw = 8.0 + 14.0 + 6.0 + lw + 6.0 + cw2 + 8.0;
             l.tab_rects
                 .push((tab, R::new(sx, tabs_top + 4.0, bw, 28.0)));
-            sx += bw + 2.0;
+            sx += bw + 6.0;
             sum_bw += bw;
         }
-        l.seg = R::new(content_x, tabs_top, sum_bw + 2.0 * 3.0 + 8.0, 36.0);
+        l.seg = R::new(content_x, tabs_top, sum_bw + 3.0 * 6.0, 36.0);
 
         let fold_label = if self.compact { "Unfold" } else { "Fold" };
         let fold_w = 16.0
@@ -4198,33 +4201,46 @@ impl Ui {
         }
 
         // --------------------------------------------------------------- tabs
-        boxed(c, l.seg, 12.0, t.wash(0.02), t.line);
+        // Text tabs: icon + label + count, accent underline under the
+        // active tab's icon+label (text-width, like the website nav).
         for (tab, r) in &l.tab_rects {
             let on = self.tab == *tab;
-            let sr = snapped(*r, c.scale);
-            if on {
-                c.fill_rr(sr, 9.0, t.wash(0.085));
-                c.fill(R::new(sr.x + 9.0, sr.y, sr.w - 18.0, 1.0), t.wash(0.08));
-            }
-            let color = if on { t.ink } else { t.muted };
-            let style = sans_control(13.0, Weight::NORMAL, color).line_height(1.5);
-            let m = self.text.measure(tab.label(), &style, c.scale);
-            self.text.draw(
+            let hovered = self.hover == Some(Action::Tab(*tab));
+            let color = if on || hovered { t.ink } else { t.muted };
+            let icon = match tab {
+                Tab::Upcoming => "clock",
+                Tab::Today => "calendar",
+                Tab::Done => "check",
+                Tab::All => "layers",
+            };
+            icons::draw(
                 c,
-                r.x + 11.0,
-                r.y + (28.0 - 19.5) / 2.0,
-                tab.label(),
-                &style,
+                icon,
+                r.x + 8.0,
+                r.y + (28.0 - 14.0) / 2.0,
+                14.0,
+                fade(color, 0.9),
             );
+            let weight = if on { Weight::MEDIUM } else { Weight::NORMAL };
+            let style = sans_control(13.0, weight, color).line_height(1.5);
+            let m = self.text.measure(tab.label(), &style, c.scale);
+            let label_x = r.x + 8.0 + 14.0 + 6.0;
+            self.text
+                .draw(c, label_x, r.y + (28.0 - 19.5) / 2.0, tab.label(), &style);
             let cs = sans_control(11.0, Weight::NORMAL, t.faint).line_height(1.5);
             let n = self.count_for(*tab, now);
             self.text.draw(
                 c,
-                r.x + 11.0 + m.width + 6.0,
+                label_x + m.width + 6.0,
                 r.y + (28.0 - 16.5) / 2.0,
                 &n.to_string(),
                 &cs,
             );
+            if on {
+                let uw = 14.0 + 6.0 + m.width;
+                let sr = snapped(R::new(r.x + 8.0, r.y + 30.0, uw, 2.0), c.scale);
+                c.fill_rr(sr, 1.0, t.brand);
+            }
         }
 
         if let (Some(chip), Some(tag)) = (l.tag_chip, self.tag.clone()) {

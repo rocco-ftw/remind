@@ -3147,7 +3147,14 @@ impl Ui {
             } else {
                 SNOOZES.len()
             };
-            let mh = items as f32 * 32.0 + 8.0;
+            // Two columns for >4 items: at the default 660px window a
+            // 200px single-column menu cannot fit below the anchor no
+            // matter how far the dialog scrolls (only ~125px of form
+            // sits below the Sound row). 3 rows x 32px = 104px opens
+            // downward even scrolled to the bottom.
+            let cols = if items > 4 { 2 } else { 1 };
+            let rows = items.div_ceil(cols);
+            let mh = rows as f32 * 32.0 + 8.0;
             // Menus open DOWNWARD by default (overlapping whatever is
             // below is normal overlay behavior); flip above only when
             // the full menu would exit the WINDOW, then clamp inside
@@ -3161,12 +3168,15 @@ impl Ui {
                 (h - 8.0 - mh).max(8.0)
             };
             let menu = R::new(anchor.x, top, anchor.w, mh);
+            let cell_w = (menu.w - 8.0) / cols as f32;
             let mut rects = Vec::with_capacity(items);
             for i in 0..items {
+                let col = (i % cols) as f32;
+                let row = (i / cols) as f32;
                 rects.push(R::new(
-                    menu.x + 4.0,
-                    menu.y + 4.0 + i as f32 * 32.0,
-                    menu.w - 8.0,
+                    menu.x + 4.0 + col * cell_w,
+                    menu.y + 4.0 + row * 32.0,
+                    cell_w,
                     32.0,
                 ));
             }
@@ -5861,7 +5871,7 @@ impl Ui {
                 // the committed value; hover/active is a lighter wash.
                 // Reserve the check slot in every row (no label shift).
                 // "Custom file…" is a separate action: divider above it.
-                if dl.menu_kind == 0 && i == SOUNDS.len() {
+                if dl.menu_kind == 0 && i == SOUNDS.len() && items.len() <= 4 {
                     c.hline(r.x + 6.0, r.y, r.w - 12.0, t.line);
                 }
                 if chosen {

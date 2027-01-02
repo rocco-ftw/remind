@@ -1243,6 +1243,25 @@ impl App {
         self.apply(action);
     }
 
+    /// Scrolls the dialog (instantly) so the open menu's anchor sits
+    /// near the top of the scrollport — that's what lets the menu
+    /// open downward inside a short window instead of flipping up.
+    fn scroll_dialog_to_menu_anchor(&mut self) {
+        let Some(dl) = self.layout.as_ref().and_then(|l| l.dialog.clone()) else {
+            return;
+        };
+        let Some(d) = &self.ui.dialog else { return };
+        let anchor = if d.menu == Some(0) {
+            dl.sound
+        } else {
+            dl.snooze
+        };
+        let max = (dl.content_h - dl.inner.h).max(0.0);
+        let want = (anchor.y + dl.scroll - 56.0).clamp(0.0, max);
+        self.ui.dialog_scroll.offset = want;
+        self.ui.dialog_scroll.target = want;
+    }
+
     fn apply(&mut self, action: ui::Action) {
         use ui::Action as A;
         match action {
@@ -1441,6 +1460,7 @@ impl App {
                     d.menu_pos = Some(d.sound);
                     d.cal_open = false;
                 }
+                self.scroll_dialog_to_menu_anchor();
             }
             A::DlgSnooze => {
                 if let Some(d) = self.ui.dialog.as_mut() {
@@ -1448,6 +1468,7 @@ impl App {
                     d.menu_pos = Some(d.snooze);
                     d.cal_open = false;
                 }
+                self.scroll_dialog_to_menu_anchor();
             }
             A::DlgField(i, x, y) => {
                 if let Some(l) = &self.layout {
@@ -2149,7 +2170,11 @@ fn render_shots(dir: &std::path::Path) {
     ui.reminders = seeded.clone();
     let mut dlg = ui::Dialog::from_reminder(&seeded[1]);
     dlg.menu = Some(0);
+    dlg.menu_pos = Some(dlg.sound);
     ui.dialog = Some(dlg);
+    // Simulate the scrolled-to-anchor state a real menu open produces.
+    ui.dialog_scroll.offset = 10000.0;
+    ui.dialog_scroll.target = 10000.0;
     shot(&mut ui, "dialog-menu-dark.png");
     let mut ui = ui::Ui::new(true);
     ui.reminders = seeded.clone();

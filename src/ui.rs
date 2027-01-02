@@ -3984,7 +3984,7 @@ impl Ui {
                 r,
                 8.0,
                 t.wash(if hovered { 0.06 } else { 0.02 }),
-                if hovered { t.wash(0.22) } else { t.line_strong },
+                if hovered { t.wash(0.22) } else { t.line },
             );
             icons::draw(
                 c,
@@ -4016,7 +4016,7 @@ impl Ui {
             button_chrome_primary(
                 c,
                 r,
-                12.0,
+                8.0,
                 top,
                 bottom,
                 if hovered {
@@ -4029,9 +4029,9 @@ impl Ui {
             button_chrome_plain(
                 c,
                 r,
-                12.0,
+                8.0,
                 t.wash(if hovered { 0.06 } else { 0.02 }),
-                if hovered { t.wash(0.22) } else { t.line_strong },
+                if hovered { t.wash(0.22) } else { t.line },
             );
         }
 

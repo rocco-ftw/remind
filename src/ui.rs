@@ -3877,9 +3877,10 @@ impl Ui {
             // ⌘K-style shortcut hint at the field's right edge.
             if show_chip {
                 // ⌘ is drawn as a vector icon, not a text glyph:
-                // U+2318 is absent from Inter/Segoe UI, and shaped
-                // fallback runs overlap the following F in cosmic-text
-                // even with correct advances (verified via cmap/hmtx).
+                // U+2318 is absent from Inter/Segoe UI, and at MEDIUM
+                // weight cosmic-text's fallback weight filter skips
+                // Segoe UI Symbol and lands on Yu Gothic Medium —
+                // an oversized CJK glyph squished over the F.
                 // Icon + separate F text is deterministic.
                 let hs = sans_control(10.5, Weight::MEDIUM, t.faint);
                 let tw = self.text.measure("F", &hs, c.scale).width;

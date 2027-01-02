@@ -2664,7 +2664,17 @@ impl Ui {
         }
 
         if empty {
-            l.empty = Some(R::new(content_x, cards_top, content_w, 260.0));
+            // Capped, centered panel; when nothing scrolls it also
+            // centers vertically in the scroll area instead of
+            // floating under the tabs in tall windows.
+            let ew = content_w.min(560.0);
+            let ex = content_x + (content_w - ew) / 2.0;
+            let ey = if max_scroll <= 0.0 {
+                (scroll_y + (l.scroll.h - 260.0) / 2.0).max(cards_top)
+            } else {
+                cards_top
+            };
+            l.empty = Some(R::new(ex, ey, ew, 260.0));
             if self.reminders.is_empty() {
                 let btn_w = 2.0
                     + 30.0
@@ -2679,8 +2689,8 @@ impl Ui {
                         )
                         .width;
                 l.empty_btn = Some(R::new(
-                    content_x + (content_w - btn_w) / 2.0,
-                    cards_top + 72.0 + 21.0 + 10.0,
+                    ex + (ew - btn_w) / 2.0,
+                    ey + 72.0 + 21.0 + 10.0,
                     btn_w,
                     36.0,
                 ));
@@ -4501,14 +4511,20 @@ impl Ui {
         }
 
         if let Some(empty) = l.empty {
+            panel(c, &t, empty, 10.0);
             let pstyle = sans(14.0, Weight::NORMAL, t.muted).line_height(1.5);
             let msg = if self.reminders.is_empty() {
                 "No reminders yet."
             } else {
                 "Nothing matches this view."
             };
+            let text_y = if l.empty_btn.is_some() {
+                empty.y + 72.0
+            } else {
+                empty.y + (260.0 - 21.0) / 2.0
+            };
             self.text
-                .draw_center(c, empty.x, empty.w, empty.y + 72.0, msg, &pstyle);
+                .draw_center(c, empty.x, empty.w, text_y, msg, &pstyle);
             if let Some(btn) = l.empty_btn {
                 self.button(
                     c,

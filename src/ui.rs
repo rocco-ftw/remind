@@ -1372,18 +1372,6 @@ fn fade(c: Color, a: f32) -> Color {
     )
 }
 
-/// Component-wise mix of two opaque colors.
-fn lerp_color(a: Color, b: Color, k: f32) -> Color {
-    let k = k.clamp(0.0, 1.0);
-    let mix = |x: f32, y: f32| x + (y - x) * k;
-    Color::from_rgba8(
-        (mix(a.red(), b.red()) * 255.0).round() as u8,
-        (mix(a.green(), b.green()) * 255.0).round() as u8,
-        (mix(a.blue(), b.blue()) * 255.0).round() as u8,
-        255,
-    )
-}
-
 /// Device-pixel snapping, matching Chrome's border rasterization.
 fn snap(v: f32, scale: f32) -> f32 {
     (v * scale).round() / scale
@@ -5446,16 +5434,9 @@ impl Ui {
             c.pixmap.data_mut().copy_from_slice(bg.data());
         }
 
-        // Panel gradient, 1px border, inset line.
+        // Panel: flat full-black fill matching the app canvas (not
+        // the grey popover tone): fields/borders carry separation.
         let sr = snapped(dl.panel, c.scale);
-        let (dlg_top, dlg_bot) = t.dialog_grad();
-        let grad = |k: f32| lerp_color(dlg_top, dlg_bot, k);
-        // Chrome composites the horizontal border rows against the mirrored
-        // end of the gradient (background-origin is the padding box), so the
-        // rows are painted after the ring instead of under it.
-        let _ = &grad;
-        // Full-black panel matching the app canvas (not the grey
-        // popover tone): fields/borders carry the separation.
         boxed(c, dl.panel, 12.0, t.bg, t.line_strong);
 
         // The scrollport is the padding box (panel inset by its 1px border).

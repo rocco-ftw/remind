@@ -170,21 +170,6 @@ impl Theme {
         self.duo(rgba(255, 255, 255, a), rgba(0, 0, 0, a))
     }
 
-    /// Opaque floating surface (date picker, dropdown menu).
-    pub fn popover(&self) -> Color {
-        self.duo(rgb(0x1b1e21), self.panel_top)
-    }
-
-    /// Dialog panel gradient. The reference hardcodes `#131316 -> #08080a`
-    /// even in light mode, which makes dark ink unreadable; follow the panel
-    /// tokens there instead.
-    pub fn dialog_grad(&self) -> (Color, Color) {
-        self.duo(
-            (rgb(0x1b1e21), rgb(0x101214)),
-            (self.panel_top, self.panel_bottom),
-        )
-    }
-
     /// Popup notification card gradient.
     pub fn toast_grad(&self) -> (Color, Color) {
         self.duo(

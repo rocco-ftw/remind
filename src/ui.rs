@@ -595,6 +595,9 @@ pub struct Dialog {
     pub kept: Option<i64>,
     /// Which select popup is open: 0 sound, 1 snooze.
     pub menu: Option<usize>,
+    /// Highlighted row while a menu is open (APG select-only:
+    /// arrows move this only; the value commits on Enter/click).
+    pub menu_pos: Option<usize>,
     /// Chosen custom sound file path (menu index 5), as `custom:<path>` value part.
     pub custom_sound: Option<String>,
     /// Calendar picker shown under the date field.
@@ -635,6 +638,7 @@ impl Dialog {
             armed_at: None,
             kept: None,
             menu: None,
+            menu_pos: None,
             custom_sound: None,
             cal_open: false,
             cal_month: at.month(),
@@ -688,6 +692,7 @@ impl Dialog {
                 None
             },
             menu: None,
+            menu_pos: None,
             cal_open: false,
             cal_month: r.due.month(),
             cal_year: r.due.year(),
@@ -1951,26 +1956,51 @@ impl Ui {
             if d.menu.is_some() && matches!(key, Key::Paste | Key::Copy | Key::Cut | Key::SelectAll)
             {
                 d.menu = None;
+                d.menu_pos = None;
             }
             if let Some(kind) = d.menu {
+                // APG select-only combobox: arrows/Home/End/type-ahead
+                // move the highlight only; Enter/Space/Tab commit,
+                // Esc closes retaining the prior value. No side
+                // effects (preview, file picker) while browsing.
+                let n = if kind == 0 {
+                    SOUNDS.len() + 1
+                } else {
+                    SNOOZES.len()
+                };
+                let cur = d
+                    .menu_pos
+                    .unwrap_or(if kind == 0 { d.sound } else { d.snooze })
+                    .min(n - 1);
                 match key {
-                    Key::Escape | Key::Enter => d.menu = None,
-                    Key::Up | Key::Down => {
-                        let n = if kind == 0 {
-                            SOUNDS.len() + 1
+                    Key::Escape => {
+                        d.menu = None;
+                        d.menu_pos = None;
+                    }
+                    Key::Enter | Key::Tab | Key::Char(' ') => {
+                        return Some(Action::DlgMenu(cur as u8));
+                    }
+                    Key::Up => d.menu_pos = Some((cur + n - 1) % n),
+                    Key::Down => d.menu_pos = Some((cur + 1) % n),
+                    Key::Home => d.menu_pos = Some(0),
+                    Key::End => d.menu_pos = Some(n - 1),
+                    Key::Char(ch) => {
+                        let labels: Vec<String> = if kind == 0 {
+                            SOUNDS
+                                .iter()
+                                .map(|s| s.1.to_string())
+                                .chain(std::iter::once("Custom file\u{2026}".to_string()))
+                                .collect()
                         } else {
-                            SNOOZES.len()
+                            SNOOZES.iter().map(|s| format!("Snooze {}", s.1)).collect()
                         };
-                        let cur = if kind == 0 { d.sound } else { d.snooze };
-                        let next = if key == Key::Down {
-                            (cur + 1) % n
-                        } else {
-                            (cur + n - 1) % n
-                        };
-                        if kind == 0 {
-                            d.sound = next;
-                        } else {
-                            d.snooze = next;
+                        let cl = ch.to_ascii_lowercase();
+                        for k in 1..=n {
+                            let idx = (cur + k) % n;
+                            if labels[idx].to_ascii_lowercase().starts_with(cl) {
+                                d.menu_pos = Some(idx);
+                                break;
+                            }
                         }
                     }
                     _ => {}
@@ -5839,8 +5869,8 @@ impl Ui {
                         13.0,
                         t.ink,
                     );
-                } else if hovered {
-                    c.fill_rr(*r, 7.0, t.wash(0.05));
+                } else if hovered || dlg.menu_pos == Some(i) {
+                    c.fill_rr(*r, 7.0, t.wash(0.06));
                 }
                 let label = if dl.menu_kind == 0 {
                     if i >= SOUNDS.len() {
@@ -5858,7 +5888,11 @@ impl Ui {
                     } else {
                         Weight::NORMAL
                     },
-                    if chosen || hovered { t.ink } else { t.muted },
+                    if chosen || hovered || dlg.menu_pos == Some(i) {
+                        t.ink
+                    } else {
+                        t.muted
+                    },
                 );
                 self.text
                     .draw(c, r.x + 32.0, r.y + (32.0 - 20.25) / 2.0, &label, &style);

@@ -1438,12 +1438,14 @@ impl App {
             A::DlgSound => {
                 if let Some(d) = self.ui.dialog.as_mut() {
                     d.menu = Some(0);
+                    d.menu_pos = Some(d.sound);
                     d.cal_open = false;
                 }
             }
             A::DlgSnooze => {
                 if let Some(d) = self.ui.dialog.as_mut() {
                     d.menu = Some(1);
+                    d.menu_pos = Some(d.snooze);
                     d.cal_open = false;
                 }
             }
@@ -1510,6 +1512,7 @@ impl App {
             A::DlgMenuClose => {
                 if let Some(d) = self.ui.dialog.as_mut() {
                     d.menu = None;
+                    d.menu_pos = None;
                 }
             }
             A::DlgNext => {
@@ -1544,6 +1547,7 @@ impl App {
                 }
                 if let Some(d) = self.ui.dialog.as_mut() {
                     d.menu = None;
+                    d.menu_pos = None;
                 }
             }
 

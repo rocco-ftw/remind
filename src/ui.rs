@@ -2960,6 +2960,8 @@ impl Ui {
         let desc_h = 85.0;
         let check_h = 20.25;
         let gap = 14.0;
+        // Persistent label row above each field (text + gap).
+        let label_row = 25.5;
 
         // The "Next occurrence" link sits below the date field; reserve its
         // row (plus the usual gap after it) so Tags starts below it.
@@ -2972,13 +2974,17 @@ impl Ui {
             + gap
             + summary_h
             + gap
+            + label_row
             + row_h
             + gap
+            + label_row
             + desc_h
             + gap
+            + label_row
             + row_h
             + gap
             + next_extra
+            + label_row
             + row_h
             + gap
             + check_h
@@ -2986,7 +2992,7 @@ impl Ui {
         if d.repeat {
             ch += 36.0 + gap;
         }
-        ch += row_h + gap + row_h + gap + 4.0 + 36.0;
+        ch += label_row + row_h + gap + label_row + row_h + gap + 4.0 + 36.0;
 
         let max_h: f32 = (h - 34.0).max(120.0);
         let panel_h: f32 = (ch + 50.0).min(max_h);
@@ -3053,6 +3059,7 @@ impl Ui {
         };
 
         // Title.
+        y += label_row;
         icon(0, ox, y + 19.0);
         dl.field[0] = R::new(ox + 32.0, y, cw - 32.0, 38.0);
         y += 38.0 + gap;
@@ -3060,11 +3067,13 @@ impl Ui {
         // Description: same gutter as every other row (icon at ox,
         // field at ox+32 full width). The old `.irow.top` cascade bug
         // indented this row by the settings header's 32px pad.
+        y += label_row;
         icon(1, ox, y + desc_h / 2.0);
         dl.field[1] = R::new(ox + 32.0, y, cw - 32.0, desc_h);
         y += desc_h + gap;
 
         // Date.
+        y += label_row;
         icon(2, ox, y + 19.0);
         dl.field[2] = R::new(ox + 32.0, y, cw - 32.0, 38.0);
         if has_next {
@@ -3073,6 +3082,7 @@ impl Ui {
         y += 38.0 + gap + next_extra;
 
         // Tags.
+        y += label_row;
         icon(3, ox, y + 19.0);
         dl.field[3] = R::new(ox + 32.0, y, cw - 32.0, 38.0);
         y += 38.0 + gap;
@@ -3117,12 +3127,14 @@ impl Ui {
         }
 
         // Sound + preview.
+        y += label_row;
         icon(4, ox, y + 19.0);
         dl.sound = R::new(ox + 32.0, y, cw - 32.0 - 36.0, 38.0);
         dl.play = R::new(ox + 32.0 + (cw - 32.0 - 36.0) + 6.0, y + 4.0, 30.0, 30.0);
         y += 38.0 + gap;
 
         // Snooze.
+        y += label_row;
         icon(5, ox, y + 19.0);
         dl.snooze = R::new(ox + 32.0, y, cw - 32.0, 38.0);
         y += 38.0 + gap + 4.0;
@@ -5118,7 +5130,7 @@ impl Ui {
         let t = self.theme;
         c.drop_shadow(cal.panel, 0.0, 14.0, 34.0, -14.0, rgba(0, 0, 0, 0.9));
         let ps = snapped(cal.panel, c.scale);
-        c.fill_rr(ps, 10.0, t.popover());
+        c.fill_rr(ps, 10.0, t.bg);
         c.fill_ring_rr(ps, 10.0, ps.inset(1.0), 9.0, t.line_strong);
 
         let title = sans_control(13.5, Weight::MEDIUM, t.ink);
@@ -5579,6 +5591,18 @@ impl Ui {
         }
 
         let focus = dlg.focus;
+        // Persistent labels above fields (placeholders are examples only).
+        let field_label = sans(12.5, Weight::MEDIUM, t.muted).line_height(1.5);
+        for (rect, text) in [
+            (dl.field[0], "Title"),
+            (dl.field[1], "Description (optional)"),
+            (dl.field[2], "Date"),
+            (dl.field[3], "Tags (optional)"),
+            (dl.sound, "Sound"),
+            (dl.snooze, "Snooze"),
+        ] {
+            self.text.draw(c, rect.x, rect.y - 25.5, text, &field_label);
+        }
         self.field(
             c,
             dl.field[0],
@@ -5586,7 +5610,7 @@ impl Ui {
             &dlg.title.text,
             Some(dlg.title.caret),
             dlg.title.selection(),
-            "Title",
+            "",
             t.faint,
         );
         self.textarea(
@@ -5596,7 +5620,7 @@ impl Ui {
             &dlg.desc.text,
             Some(dlg.desc.caret),
             dlg.desc.selection(),
-            "Description (optional)",
+            "",
             t.faint,
         );
         // `textarea { resize: vertical }` paints Chrome's 3-groove corner grip.
@@ -5645,7 +5669,7 @@ impl Ui {
             &dlg.tags.text,
             Some(dlg.tags.caret),
             dlg.tags.selection(),
-            "Tags (work, home)",
+            "work, home",
             t.faint,
         );
 
@@ -5843,7 +5867,7 @@ impl Ui {
         if let Some((menu, items)) = &dl.menu {
             c.drop_shadow(*menu, 0.0, 14.0, 34.0, -14.0, rgba(0, 0, 0, 0.9));
             let ms = snapped(*menu, c.scale);
-            c.fill_rr(ms, 8.0, t.popover());
+            c.fill_rr(ms, 8.0, t.bg);
             c.fill_ring_rr(ms, 8.0, ms.inset(1.0), 7.0, t.line_strong);
             for (i, r) in items.iter().enumerate() {
                 let hovered = self.hover == Some(Action::DlgMenu(i as u8));

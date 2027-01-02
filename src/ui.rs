@@ -4514,7 +4514,8 @@ impl Ui {
         }
 
         if let Some(empty) = l.empty {
-            panel(c, &t, empty, 10.0);
+            // Borderless empty state: message (and first-run CTA) sit
+            // directly on the canvas — a card around nothing is noise.
             let pstyle = sans(14.0, Weight::NORMAL, t.muted).line_height(1.5);
             let msg = if self.reminders.is_empty() {
                 "No reminders yet."

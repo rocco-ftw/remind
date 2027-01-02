@@ -2433,9 +2433,10 @@ impl Ui {
         }
         let total = search_w + 9.0 + test_w + 9.0 + pause_w + 9.0 + new_w;
         let ax = if use_topbar {
-            // Center the search field in the middle span; actions stay
-            // pinned to the right edge at wide widths.
-            header_x + crumb_w + 16.0 + (mid_avail - search_w) / 2.0
+            // Search anchors to the right action cluster (pinned to
+            // the right edge), never floats centered: the gap belongs
+            // between breadcrumb and search, not around the field.
+            header_x + header_w - right_total - 16.0 - search_w
         } else if stacked || actions_below {
             header_x
         } else {

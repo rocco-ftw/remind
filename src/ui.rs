@@ -3148,17 +3148,17 @@ impl Ui {
                 SNOOZES.len()
             };
             let mh = items as f32 * 32.0 + 8.0;
-            // Preferred below the anchor; flip above when the full menu
-            // doesn't fit inside the panel (WinUI Auto placement), and
-            // clamp inside the panel as a last resort. Never clip past
-            // the panel edge over the footer.
+            // Menus open DOWNWARD by default (overlapping whatever is
+            // below is normal overlay behavior); flip above only when
+            // the full menu would exit the WINDOW, then clamp inside
+            // the window as a last resort.
             let below = anchor.bottom() + 4.0;
-            let top = if below + mh <= dl.panel.bottom() - 8.0 {
+            let top = if below + mh <= h - 8.0 {
                 below
-            } else if anchor.y - 4.0 - mh >= dl.panel.y + 8.0 {
+            } else if anchor.y - 4.0 - mh >= 8.0 {
                 anchor.y - 4.0 - mh
             } else {
-                (dl.panel.bottom() - 8.0 - mh).max(dl.panel.y + 8.0)
+                (h - 8.0 - mh).max(8.0)
             };
             let menu = R::new(anchor.x, top, anchor.w, mh);
             let mut rects = Vec::with_capacity(items);

@@ -887,8 +887,6 @@ pub struct DialogLayout {
     pub menu_kind: u8,
     /// Calendar popover, when `Dialog::cal_open`.
     pub calendar: Option<CalendarLayout>,
-    /// `.irow.top` inherits `.top`'s border-bottom, drawn across the form.
-    pub desc_line: Option<R>,
 }
 
 /// Rects for the date picker popover.
@@ -2958,7 +2956,7 @@ impl Ui {
         let spinner_h = 122.0;
         let summary_h = 18.75;
         let row_h = 38.0;
-        let desc_h = 138.0;
+        let desc_h = 85.0;
         let check_h = 20.25;
         let gap = 14.0;
 
@@ -3058,17 +3056,11 @@ impl Ui {
         dl.field[0] = R::new(ox + 32.0, y, cw - 32.0, 38.0);
         y += 38.0 + gap;
 
-        // Description: `.irow.top` also matches the settings `.top` rule, so it
-        // inherits that rule's horizontal padding (and its bottom border).
-        let head_pad = if stacked { 16.0 } else { 32.0 };
-        icon(1, ox + head_pad, y + 52.5);
-        dl.field[1] = R::new(
-            ox + head_pad + 32.0,
-            y + 34.0,
-            cw - head_pad * 2.0 - 32.0,
-            85.0,
-        );
-        dl.desc_line = Some(R::new(ox, y + desc_h - 1.0, cw, 1.0));
+        // Description: same gutter as every other row (icon at ox,
+        // field at ox+32 full width). The old `.irow.top` cascade bug
+        // indented this row by the settings header's 32px pad.
+        icon(1, ox, y + desc_h / 2.0);
+        dl.field[1] = R::new(ox + 32.0, y, cw - 32.0, desc_h);
         y += desc_h + gap;
 
         // Date.
@@ -5575,9 +5567,6 @@ impl Ui {
             "Description (optional)",
             t.faint,
         );
-        if let Some(r) = dl.desc_line {
-            c.hline(r.x, r.y, r.w, t.line);
-        }
         // `textarea { resize: vertical }` paints Chrome's 3-groove corner grip.
         {
             let f = dl.field[1];

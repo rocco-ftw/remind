@@ -6224,120 +6224,17 @@ impl Ui {
     }
 }
 
-/// The `--ray` radial gradients, as premultiplied light plus the total alpha,
-/// so the caller can composite them over any background. The light theme uses
-/// a single, much softer black wash instead of the blue stack.
-fn ray_at(lx: f32, ly: f32, main_w: f32, dark: bool) -> ([f32; 3], f32) {
-    if !dark {
-        const RAY_H: f32 = 520.0;
-        if ly >= RAY_H * 0.7 || main_w <= 0.0 {
-            return ([0.0, 0.0, 0.0], 0.0);
-        }
-        // radial-gradient(60% 42% at 50% 0%, rgba(0,0,0,.035), transparent 70%)
-        let dx = (lx - 0.5 * main_w) / (0.6 * main_w);
-        let dy = ly / (0.42 * RAY_H);
-        let d = (dx * dx + dy * dy).sqrt();
-        let a = (1.0 - d / 0.70).clamp(0.0, 1.0) * 0.035;
-        return ([0.0, 0.0, 0.0], a);
-    }
-    const RAY_H: f32 = 520.0;
-    if ly >= RAY_H || main_w <= 0.0 {
-        return ([0.0, 0.0, 0.0], 0.0);
-    }
-    let mut out = [0.0f32; 3];
-    let mut clear = 1.0f32;
-    // Painted back to front: white, grey, blue (the first CSS layer is on top).
-    for (cx, rx, ry, stop, col, alpha) in [
-        (
-            0.50f32,
-            0.58f32,
-            1.00f32,
-            0.68f32,
-            [255.0f32, 255.0, 255.0],
-            0.07f32,
-        ),
-        (0.78, 0.46, 0.88, 0.72, [150.0, 160.0, 210.0], 0.06),
-        (0.50, 0.58, 1.00, 0.68, [93.0, 150.0, 255.0], 0.11),
-    ] {
-        let dx = (lx - cx * main_w) / (rx * main_w);
-        let dy = ly / (ry * RAY_H);
-        let d = (dx * dx + dy * dy).sqrt();
-        let a = (1.0 - d / stop).clamp(0.0, 1.0) * alpha;
-        if a <= 0.0 {
-            continue;
-        }
-        for k in 0..3 {
-            out[k] += col[k] * a * clear;
-        }
-        clear *= 1.0 - a;
-    }
-    (out, 1.0 - clear)
-}
-
-/// Background, the Resend-style ray and the sidebar wash.
-fn paint_chrome(pixmap: &mut Pixmap, w: u32, h: u32, scale: f32, t: &Theme, stacked: bool) {
-    let data = pixmap.data_mut();
-    let side_px = (SIDEBAR * scale).round() as u32;
-    let top_px = (STACK_TOP * scale).round() as u32;
-    let logical_w = w as f32 / scale;
-    let main_w = if stacked {
-        logical_w
-    } else {
-        logical_w - SIDEBAR
-    };
-    let logical_h = h as f32 / scale;
-
-    // Light canvas is a soft gray (see `Theme::light`), not pure white, so
-    // white cards separate from it.
-    let bg = if t.dark { 0.0f32 } else { 231.0f32 };
-    // Sidebar/top-bar wash strength: barely-there in dark mode, a clearly
-    // deeper tone than the canvas in light mode.
-    let wash_a = if t.dark { 0.014 } else { 0.032 };
-    let fg = if t.dark { 255.0f32 } else { 0.0f32 };
-
-    for py in 0..h {
-        let ly = (py as f32 + 0.5) / scale;
-        for px in 0..w {
-            let idx = ((py * w + px) * 4) as usize;
-            let mut r = bg;
-            let mut g = bg;
-            let mut b = bg;
-
-            if stacked {
-                if py < top_px {
-                    // The 57px `.side` keeps its own top-down wash.
-                    let a = wash_a * (1.0 - ly / (0.42 * STACK_TOP)).max(0.0);
-                    r = fg * a + r * (1.0 - a);
-                    g = fg * a + g * (1.0 - a);
-                    b = fg * a + b * (1.0 - a);
-                } else {
-                    // `.main::before` starts at the bar's bottom edge.
-                    let lx = (px as f32 + 0.5) / scale;
-                    let (ray, a) = ray_at(lx, ly - STACK_TOP, main_w, t.dark);
-                    let keep = 1.0 - a;
-                    r = ray[0] + r * keep;
-                    g = ray[1] + g * keep;
-                    b = ray[2] + b * keep;
-                }
-            } else if px < side_px {
-                // linear-gradient(180deg, rgba(255,255,255,0.014), transparent 42%)
-                let a = wash_a * (1.0 - ly / (0.42 * logical_h)).max(0.0);
-                r = fg * a + r * (1.0 - a);
-                g = fg * a + g * (1.0 - a);
-                b = fg * a + b * (1.0 - a);
-            } else {
-                let lx = (px as f32 + 0.5) / scale - SIDEBAR;
-                let (ray, a) = ray_at(lx, ly, main_w, t.dark);
-                let keep = 1.0 - a;
-                r = ray[0] + r * keep;
-                g = ray[1] + g * keep;
-                b = ray[2] + b * keep;
-            }
-
-            data[idx] = r.round().clamp(0.0, 255.0) as u8;
-            data[idx + 1] = g.round().clamp(0.0, 255.0) as u8;
-            data[idx + 2] = b.round().clamp(0.0, 255.0) as u8;
-            data[idx + 3] = 255;
-        }
+/// Flat canvas: solid theme background, no gradient rays or washes.
+/// (The old Resend-style blue ray stack read as a blue light in the
+/// background and fought the flat dashboard surfaces; removed.)
+fn paint_chrome(pixmap: &mut Pixmap, _w: u32, _h: u32, _scale: f32, t: &Theme, _stacked: bool) {
+    let r = (t.bg.red() * 255.0).round() as u8;
+    let g = (t.bg.green() * 255.0).round() as u8;
+    let b = (t.bg.blue() * 255.0).round() as u8;
+    for px in pixmap.data_mut().chunks_exact_mut(4) {
+        px[0] = r;
+        px[1] = g;
+        px[2] = b;
+        px[3] = 255;
     }
 }

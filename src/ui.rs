@@ -925,7 +925,6 @@ pub struct ToastLayout {
 pub struct SettingsLayout {
     pub header: R,
     pub form_x: f32,
-    pub form_w: f32,
     /// Width of `.top` (inside the scroll padding).
     pub top_w: f32,
     /// y of the `.top` border-bottom row.
@@ -942,7 +941,7 @@ pub struct SettingsLayout {
     pub restore: R,
     pub save: R,
     pub error: Option<R>,
-    pub sep: [f32; 2],
+    pub panels: [R; 3],
 }
 
 impl Layout {
@@ -2758,12 +2757,12 @@ impl Ui {
         stacked: bool,
     ) -> (SettingsLayout, Option<R>) {
         let t = self.theme;
-        let legend_h = 33.0;
+        let legend_h = 26.0;
         let text_h = 19.5;
         let field_h = 38.0;
         let label_h = text_h + 6.0 + field_h;
         let gap = 14.0;
-        let form_gap = 30.0;
+        let form_gap = 20.0;
         let btn = |s: &mut Self, label: &str| {
             32.0 + s
                 .text
@@ -2773,13 +2772,25 @@ impl Ui {
 
         // The form is fixed at 560px, so its height can be measured before the
         // scrollbar gutter is known.
+        let panel_pad = if stacked { 12.0 } else { 20.0 };
         let mut form_h = 26.0;
-        form_h += legend_h + 4.0 + label_h + gap + label_h; // Defaults
+        form_h += panel_pad + legend_h + 10.0 + label_h + gap + label_h + panel_pad; // Defaults panel
         form_h += form_gap;
-        form_h +=
-            legend_h + 4.0 + label_h + gap + label_h + gap + label_h + gap + 18.75 + gap + 36.0; // Notifications (+ quiet rows)
+        form_h += panel_pad
+            + legend_h
+            + 10.0
+            + label_h
+            + gap
+            + label_h
+            + gap
+            + label_h
+            + gap
+            + 18.75
+            + gap
+            + 36.0
+            + panel_pad; // Notifications panel (+ quiet rows)
         form_h += form_gap;
-        form_h += legend_h + 4.0 + 20.25 + gap + 36.0 + gap + 36.0; // System (+ backup row)
+        form_h += panel_pad + legend_h + 10.0 + 20.25 + gap + 36.0 + gap + 36.0 + panel_pad; // System panel (+ backup row)
         form_h += form_gap + 4.0 + 36.0; // actions
 
         // The error block sits between System and Save in placement, so its
@@ -2822,59 +2833,65 @@ impl Ui {
                 h1_size * 1.02,
             ),
             form_x,
-            form_w,
             top_w,
             head_line: top + head_h - 1.0 - scroll,
             ..SettingsLayout::default()
         };
         let mut y = top + head_h + 26.0 - scroll;
+        let inner_x = form_x + panel_pad;
+        let inner_w = (form_w - panel_pad * 2.0).max(0.0);
 
-        // Defaults.
-        s.legend[0] = R::new(form_x, y, form_w, legend_h);
-        y += legend_h + 4.0;
-        s.label[0] = R::new(form_x, y, form_w, text_h);
-        s.field[0] = R::new(form_x, y + text_h + 6.0, form_w, field_h);
+        // Defaults panel.
+        let p_top = y;
+        s.legend[0] = R::new(inner_x, y + panel_pad, inner_w, legend_h);
+        y += panel_pad + legend_h + 10.0;
+        s.label[0] = R::new(inner_x, y, inner_w, text_h);
+        s.field[0] = R::new(inner_x, y + text_h + 6.0, inner_w, field_h);
         y += label_h + gap;
-        s.label[1] = R::new(form_x, y, form_w, text_h);
-        s.field[1] = R::new(form_x, y + text_h + 6.0, form_w, field_h);
-        y += label_h + form_gap;
+        s.label[1] = R::new(inner_x, y, inner_w, text_h);
+        s.field[1] = R::new(inner_x, y + text_h + 6.0, inner_w, field_h);
+        y += label_h;
+        s.panels[0] = R::new(form_x, p_top, form_w, y + panel_pad - p_top);
+        y += panel_pad + form_gap;
 
-        // Notifications. Separator sits 12px above the legend text;
-        // section rhythm: prev field -> 18px -> line -> 12px -> legend
-        // -> 4px -> first label (same after-legend gap as Defaults).
-        s.sep[0] = y - 12.0;
-        s.legend[1] = R::new(form_x, y, form_w, legend_h);
-        y += legend_h + 4.0;
-        s.label[2] = R::new(form_x, y, form_w, text_h);
-        s.field[2] = R::new(form_x, y + text_h + 6.0, form_w, field_h);
+        // Notifications panel.
+        let p_top = y;
+        s.legend[1] = R::new(inner_x, y + panel_pad, inner_w, legend_h);
+        y += panel_pad + legend_h + 10.0;
+        s.label[2] = R::new(inner_x, y, inner_w, text_h);
+        s.field[2] = R::new(inner_x, y + text_h + 6.0, inner_w, field_h);
         y += label_h + gap;
-        s.label[3] = R::new(form_x, y, form_w, text_h);
-        s.field[3] = R::new(form_x, y + text_h + 6.0, form_w, field_h);
+        s.label[3] = R::new(inner_x, y, inner_w, text_h);
+        s.field[3] = R::new(inner_x, y + text_h + 6.0, inner_w, field_h);
         y += label_h + gap;
-        s.label[4] = R::new(form_x, y, form_w, text_h);
-        s.field[4] = R::new(form_x, y + text_h + 6.0, form_w, field_h);
+        s.label[4] = R::new(inner_x, y, inner_w, text_h);
+        s.field[4] = R::new(inner_x, y + text_h + 6.0, inner_w, field_h);
         y += label_h + gap;
-        s.hint = Some(R::new(form_x, y, form_w, 18.75));
+        s.hint = Some(R::new(inner_x, y, inner_w, 18.75));
         y += 18.75 + gap;
         let tw = btn(self, "Send test notification");
-        s.test = R::new(form_x, y, tw, 36.0);
-        y += 36.0 + form_gap;
+        s.test = R::new(inner_x, y, tw, 36.0);
+        y += 36.0;
+        s.panels[1] = R::new(form_x, p_top, form_w, y + panel_pad - p_top);
+        y += panel_pad + form_gap;
 
-        // System.
-        s.sep[1] = y - 12.0;
-        s.legend[2] = R::new(form_x, y, form_w, legend_h);
-        y += legend_h + 4.0;
-        s.auto_check = R::new(form_x, y + (20.25 - 16.0) / 2.0, 16.0, 16.0);
-        s.auto_label = R::new(form_x + 26.0, y, form_w - 26.0, 20.25);
+        // System panel.
+        let p_top = y;
+        s.legend[2] = R::new(inner_x, y + panel_pad, inner_w, legend_h);
+        y += panel_pad + legend_h + 10.0;
+        s.auto_check = R::new(inner_x, y + (20.25 - 16.0) / 2.0, 16.0, 16.0);
+        s.auto_label = R::new(inner_x + 26.0, y, inner_w - 26.0, 20.25);
         y += 20.25 + gap;
         let ow = btn(self, "Open data folder");
-        s.open_dir = R::new(form_x, y, ow, 36.0);
+        s.open_dir = R::new(inner_x, y, ow, 36.0);
         y += 36.0 + gap;
         let bw = btn(self, "Export backup");
-        s.backup = R::new(form_x, y, bw, 36.0);
+        s.backup = R::new(inner_x, y, bw, 36.0);
         let rw2 = btn(self, "Import backup");
-        s.restore = R::new(form_x + bw + 9.0, y, rw2, 36.0);
-        y += 36.0 + form_gap;
+        s.restore = R::new(inner_x + bw + 9.0, y, rw2, 36.0);
+        y += 36.0;
+        s.panels[2] = R::new(form_x, p_top, form_w, y + panel_pad - p_top);
+        y += panel_pad + form_gap;
 
         if let Some(err) = &self.settings_form.error {
             let hh = self
@@ -4794,14 +4811,32 @@ impl Ui {
         if s.head_line > -1.0 {
             c.hline(s.form_x, s.head_line, s.top_w, t.line);
         }
-        for y in s.sep {
-            c.hline(s.form_x, y, s.form_w, t.line);
-        }
 
-        let legend = serif(22.0, t.ink).line_height(1.5).tracking_px(-0.22);
+        // Section panels matching the dashboard cards, with icon-tile
+        // headers (sliders / bell / grid) instead of serif legends.
+        for p in s.panels {
+            panel(c, &t, p, 10.0);
+        }
+        let legend_style = sans(14.0, Weight::SEMIBOLD, t.ink);
         for (i, text) in ["Defaults", "Notifications", "System"].iter().enumerate() {
-            self.text
-                .draw(c, s.legend[i].x, s.legend[i].y, text, &legend);
+            let lr = s.legend[i];
+            let tile = R::new(lr.x, lr.y, 26.0, 26.0);
+            boxed(c, tile, 8.0, t.wash(0.035), t.line);
+            icons::draw(
+                c,
+                ["sliders", "bell", "grid"][i],
+                tile.x + 6.0,
+                tile.y + 6.0,
+                14.0,
+                fade(t.ink, 0.9),
+            );
+            self.text.draw_centered_cap(
+                c,
+                lr.x + 36.0,
+                R::new(lr.x + 36.0, lr.y, lr.w - 36.0, 26.0),
+                text,
+                &legend_style,
+            );
         }
 
         let label = sans(13.0, Weight::NORMAL, t.muted).line_height(1.5);
@@ -5297,9 +5332,9 @@ impl Ui {
         button_chrome_plain(
             c,
             r,
-            12.0,
+            8.0,
             t.wash(if hovered { 0.06 } else { 0.02 }),
-            if hovered { t.wash(0.22) } else { t.line_strong },
+            if hovered { t.wash(0.22) } else { t.line },
         );
         let style = sans_control(13.5, Weight::MEDIUM, t.ink);
         let m = self.text.measure(label, &style, c.scale);

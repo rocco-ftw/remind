@@ -633,7 +633,7 @@ impl Dialog {
             days: [true; 7],
             sound: 0,
             snooze,
-            focus: None,
+            focus: Some(0),
             armed: false,
             armed_at: None,
             kept: None,
@@ -683,7 +683,7 @@ impl Dialog {
                 .iter()
                 .position(|(v, _)| *v == r.snooze_secs)
                 .unwrap_or(1),
-            focus: None,
+            focus: Some(0),
             armed: false,
             armed_at: None,
             kept: if r.repeat_days.is_empty() && r.repeat_month_day.is_none() {

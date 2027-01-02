@@ -942,7 +942,6 @@ pub struct SettingsLayout {
     pub restore: R,
     pub save: R,
     pub error: Option<R>,
-    pub panels: [R; 3],
 }
 
 impl Layout {
@@ -2799,7 +2798,8 @@ impl Ui {
 
         // The form is fixed at 560px, so its height can be measured before the
         // scrollbar gutter is known.
-        let panel_pad = if stacked { 12.0 } else { 20.0 };
+        // No section panels: plain flat form, titles sit on the canvas.
+        let panel_pad = 0.0f32;
         let mut form_h = 26.0;
         form_h += panel_pad + legend_h + 10.0 + label_h + gap + label_h + panel_pad; // Defaults panel
         form_h += form_gap;
@@ -2869,7 +2869,7 @@ impl Ui {
         let inner_w = (form_w - panel_pad * 2.0).max(0.0);
 
         // Defaults panel.
-        let p_top = y;
+        let _p_top = y;
         s.legend[0] = R::new(inner_x, y + panel_pad, inner_w, legend_h);
         y += panel_pad + legend_h + 10.0;
         s.label[0] = R::new(inner_x, y, inner_w, text_h);
@@ -2878,11 +2878,10 @@ impl Ui {
         s.label[1] = R::new(inner_x, y, inner_w, text_h);
         s.field[1] = R::new(inner_x, y + text_h + 6.0, inner_w, field_h);
         y += label_h;
-        s.panels[0] = R::new(form_x, p_top, form_w, y + panel_pad - p_top);
         y += panel_pad + form_gap;
 
         // Notifications panel.
-        let p_top = y;
+        let _p_top = y;
         s.legend[1] = R::new(inner_x, y + panel_pad, inner_w, legend_h);
         y += panel_pad + legend_h + 10.0;
         s.label[2] = R::new(inner_x, y, inner_w, text_h);
@@ -2899,11 +2898,10 @@ impl Ui {
         let tw = btn(self, "Send test notification");
         s.test = R::new(inner_x, y, tw, 36.0);
         y += 36.0;
-        s.panels[1] = R::new(form_x, p_top, form_w, y + panel_pad - p_top);
         y += panel_pad + form_gap;
 
         // System panel.
-        let p_top = y;
+        let _p_top = y;
         s.legend[2] = R::new(inner_x, y + panel_pad, inner_w, legend_h);
         y += panel_pad + legend_h + 10.0;
         s.auto_check = R::new(inner_x, y + (20.25 - 16.0) / 2.0, 16.0, 16.0);
@@ -2917,7 +2915,6 @@ impl Ui {
         let rw2 = btn(self, "Import backup");
         s.restore = R::new(inner_x + bw + 9.0, y, rw2, 36.0);
         y += 36.0;
-        s.panels[2] = R::new(form_x, p_top, form_w, y + panel_pad - p_top);
         y += panel_pad + form_gap;
 
         if let Some(err) = &self.settings_form.error {
@@ -4843,31 +4840,12 @@ impl Ui {
             c.hline(s.form_x, s.head_line, s.top_w, t.line);
         }
 
-        // Section panels matching the dashboard cards, with icon-tile
-        // headers (sliders / bell / grid) instead of serif legends.
-        for p in s.panels {
-            panel(c, &t, p, 10.0);
-        }
+        // Plain section titles on the canvas (no panels, no tiles).
         let legend_style = sans(14.0, Weight::SEMIBOLD, t.ink);
         for (i, text) in ["Defaults", "Notifications", "System"].iter().enumerate() {
             let lr = s.legend[i];
-            let tile = R::new(lr.x, lr.y, 26.0, 26.0);
-            boxed(c, tile, 8.0, t.wash(0.035), t.line);
-            icons::draw(
-                c,
-                ["sliders", "bell", "grid"][i],
-                tile.x + 6.0,
-                tile.y + 6.0,
-                14.0,
-                fade(t.ink, 0.9),
-            );
-            self.text.draw_centered_cap(
-                c,
-                lr.x + 36.0,
-                R::new(lr.x + 36.0, lr.y, lr.w - 36.0, 26.0),
-                text,
-                &legend_style,
-            );
+            self.text
+                .draw_centered_cap(c, lr.x, lr, text, &legend_style);
         }
 
         let label = sans(13.0, Weight::NORMAL, t.muted).line_height(1.5);

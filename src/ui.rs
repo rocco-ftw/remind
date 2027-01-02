@@ -1431,42 +1431,13 @@ fn button_chrome_plain(c: &mut Canvas, r: R, radius: f32, bg: Color, border: Col
     boxed(c, r, radius, bg, border);
 }
 
-/// Shared `.field`/`textarea.field` chrome: optional focus ring (painted
-/// first), then the box fill and its ring.
-///
-/// Focus gets a SOLID 2px ring at 2px offset (`t.ring`, ≥3:1 against
-/// adjacent surfaces in both themes) plus the soft halo as an extra —
-/// the halo alone is a glow, not an indicator, and the old translucent
-/// ring + `line_strong` border swap only reached 1.5–2.2:1.
+/// Shared `.field`/`textarea.field` chrome: box fill plus 1px ring.
+/// Focus swaps the border to `t.ring` (≥3:1 on both themes) — a
+/// single 1px outline, no halo or offset ring (user-rejected as thick).
 fn field_chrome(c: &mut Canvas, t: Theme, r: R, radius: f32, bg: Color, focused: bool) {
-    if focused {
-        let outer = R::new(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0);
-        c.fill_ring_rr(
-            snapped(outer, c.scale),
-            radius + 2.0,
-            snapped(r, c.scale),
-            radius,
-            t.focus_soft,
-        );
-        let ring_outer = R::new(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0);
-        let ring_inner = R::new(r.x, r.y, r.w, r.h);
-        c.fill_ring_rr(
-            snapped(ring_outer, c.scale),
-            radius + 2.0,
-            snapped(ring_inner, c.scale),
-            radius,
-            t.ring,
-        );
-    }
-    let sr = snapped(r, c.scale);
-    c.fill_rr(sr, radius, bg);
-    c.fill_ring_rr(
-        sr,
-        radius,
-        sr.inset(1.0),
-        radius - 1.0,
-        if focused { t.line_strong } else { t.line },
-    );
+    // Focus = 1px ring-colored border only (same rule as search):
+    // the halo + 2px offset ring read as a thick outline.
+    boxed(c, r, radius, bg, if focused { t.ring } else { t.line });
 }
 
 /// Gradient panel shell: snapped rect, vertical gradient, inset ring,

@@ -2433,7 +2433,9 @@ impl Ui {
         }
         let total = search_w + 9.0 + test_w + 9.0 + pause_w + 9.0 + new_w;
         let ax = if use_topbar {
-            header_x + crumb_w + 16.0
+            // Center the search field in the middle span; actions stay
+            // pinned to the right edge at wide widths.
+            header_x + crumb_w + 16.0 + (mid_avail - search_w) / 2.0
         } else if stacked || actions_below {
             header_x
         } else {
@@ -2453,7 +2455,12 @@ impl Ui {
         l.search = R::new(ax, ay, search_w, 36.0);
         let tw = if use_topbar { 36.0 } else { test_w };
         let pw = if use_topbar { 36.0 } else { pause_w };
-        l.btn_test = R::new(l.search.right() + 9.0, ay, tw, 36.0);
+        let test_x = if use_topbar {
+            header_x + header_w - right_total
+        } else {
+            l.search.right() + 9.0
+        };
+        l.btn_test = R::new(test_x, ay, tw, 36.0);
         l.btn_pause = R::new(l.btn_test.right() + 9.0, ay, pw, 36.0);
         l.btn_new = R::new(l.btn_pause.right() + 9.0, ay, new_w, 36.0);
 

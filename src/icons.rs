@@ -30,6 +30,7 @@ pub fn path_data(name: &str) -> Option<&'static str> {
         "clock" => "M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2",
         "alert" => "M12 4l9 16H3zM12 10v4M12 17h.01",
         "repeat" => "M17 2l3 3-3 3M4 11V9a4 4 0 014-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 01-4 4H4",
+        "export" => "M12 15V4M7.5 8L12 3.5 16.5 8M4 15v4a1 1 0 001 1h14a1 1 0 001-1v-4",
         _ => return None,
     })
 }

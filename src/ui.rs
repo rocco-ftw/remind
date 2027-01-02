@@ -825,6 +825,7 @@ pub struct Layout {
     pub topbar_h: f32,
     pub lede: bool,
     pub search: R,
+    pub btn_export: R,
     pub btn_test: R,
     pub btn_pause: R,
     pub btn_new: R,
@@ -1123,6 +1124,9 @@ impl Layout {
         }
         if self.search.contains(x, y) {
             return Some(Action::Search(x));
+        }
+        if self.btn_export.contains(x, y) {
+            return Some(Action::SetBackup);
         }
         if self.btn_test.contains(x, y) {
             return Some(Action::Test);
@@ -2203,6 +2207,18 @@ impl Ui {
                     scale,
                 )
                 .width;
+        let export_w = 2.0
+            + 30.0
+            + 16.0
+            + 8.0
+            + self
+                .text
+                .measure(
+                    "Export",
+                    &sans_control(13.5, Weight::MEDIUM, self.theme.ink),
+                    scale,
+                )
+                .width;
         let new_w = 2.0
             + 30.0
             + 16.0
@@ -2260,9 +2276,10 @@ impl Ui {
                     )
                     .width
         };
-        // In topbar mode Test/Pause collapse to icon-only (36px), which
-        // frees ~120px for the search field at the default window size.
-        let right_total = 36.0 + 9.0 + 36.0 + 9.0 + new_w;
+        // In topbar mode Export/Test/Pause collapse to icon-only
+        // (36px each), which frees usable width for the search
+        // field at the default window size.
+        let right_total = 36.0 + 9.0 + 36.0 + 9.0 + 36.0 + 9.0 + new_w;
         let mid_avail = header_w - crumb_w - 32.0 - right_total;
         let use_topbar = !stacked && mid_avail >= 150.0;
 
@@ -2413,24 +2430,26 @@ impl Ui {
         let mut search_w = if use_topbar {
             mid_avail.min(420.0)
         } else if stacked {
-            (header_w - 18.0 - test_w - pause_w - new_w).max(0.0)
+            (header_w - 18.0 - export_w - test_w - pause_w - new_w).max(0.0)
         } else if compact_head {
             196.0
         } else {
             240.0
         };
-        if !stacked && !actions_below {
+        if !stacked && !use_topbar && !actions_below {
             // Shrink the search field (min 120px) so the actions start at
             // or after the heading's end instead of overlapping it.
             let avail = header_w - heading_w - 16.0;
-            if search_w + 9.0 + test_w + 9.0 + pause_w + 9.0 + new_w > avail {
-                search_w = (avail - 9.0 - test_w - 9.0 - pause_w - 9.0 - new_w).max(120.0);
+            if search_w + 9.0 + export_w + 9.0 + test_w + 9.0 + pause_w + 9.0 + new_w > avail {
+                search_w = (avail - 9.0 - export_w - 9.0 - test_w - 9.0 - pause_w - 9.0 - new_w)
+                    .max(120.0);
             }
         } else if actions_below {
             // Full-width row under the heading: fit it exactly, like stacked.
-            search_w = search_w.min((header_w - 18.0 - test_w - pause_w - new_w).max(0.0));
+            search_w =
+                search_w.min((header_w - 18.0 - export_w - test_w - pause_w - new_w).max(0.0));
         }
-        let total = search_w + 9.0 + test_w + 9.0 + pause_w + 9.0 + new_w;
+        let total = search_w + 9.0 + export_w + 9.0 + test_w + 9.0 + pause_w + 9.0 + new_w;
         let ax = if use_topbar {
             // Search anchors to the right action cluster (pinned to
             // the right edge), never floats centered: the gap belongs
@@ -2453,12 +2472,19 @@ impl Ui {
             l.header.y + head_content_h - 36.0
         };
         l.search = R::new(ax, ay, search_w, 36.0);
+        let ew = if use_topbar { 36.0 } else { export_w };
         let tw = if use_topbar { 36.0 } else { test_w };
         let pw = if use_topbar { 36.0 } else { pause_w };
-        let test_x = if use_topbar {
+        let export_x = if use_topbar {
             header_x + header_w - right_total
         } else {
             l.search.right() + 9.0
+        };
+        l.btn_export = R::new(export_x, ay, ew, 36.0);
+        let test_x = if use_topbar {
+            l.btn_export.right() + 9.0
+        } else {
+            l.search.right() + 9.0 + ew + 9.0
         };
         l.btn_test = R::new(test_x, ay, tw, 36.0);
         l.btn_pause = R::new(l.btn_test.right() + 9.0, ay, pw, 36.0);
@@ -3955,6 +3981,13 @@ impl Ui {
         if l.btn_test.w < 48.0 {
             self.icon_button(
                 c,
+                l.btn_export,
+                "export",
+                false,
+                self.hover == Some(Action::SetBackup),
+            );
+            self.icon_button(
+                c,
                 l.btn_test,
                 "bell",
                 false,
@@ -3968,6 +4001,14 @@ impl Ui {
                 self.hover == Some(Action::TogglePause),
             );
         } else {
+            self.button(
+                c,
+                l.btn_export,
+                "export",
+                "Export",
+                false,
+                self.hover == Some(Action::SetBackup),
+            );
             self.button(
                 c,
                 l.btn_test,

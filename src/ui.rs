@@ -5383,7 +5383,9 @@ impl Ui {
         // end of the gradient (background-origin is the padding box), so the
         // rows are painted after the ring instead of under it.
         let _ = &grad;
-        boxed(c, dl.panel, 12.0, t.popover(), t.line_strong);
+        // Full-black panel matching the app canvas (not the grey
+        // popover tone): fields/borders carry the separation.
+        boxed(c, dl.panel, 12.0, t.bg, t.line_strong);
 
         // The scrollport is the padding box (panel inset by its 1px border).
         let stride = c.width() as usize * 4;

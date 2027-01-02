@@ -2141,7 +2141,7 @@ impl Ui {
     }
 
     pub fn layout(&mut self, w: f32, h: f32, scale: f32, now: DateTime<Local>) -> Layout {
-        let compact_stats = w <= 1180.0;
+        let compact_stats = w <= 860.0;
         let compact_head = w <= 1100.0;
         let stacked = w <= 760.0;
 
@@ -2415,8 +2415,8 @@ impl Ui {
 
         // -------------------------------------------------------- scroll area
         let stats_mt = if compact_stats { 18.0 } else { 26.0 };
-        let stat_gap = if compact_stats { 8.0 } else { 12.0 };
-        let stat_h = if compact_stats { 103.75 } else { 113.5 };
+        let stat_gap = 12.0;
+        let stat_h = if compact_stats { 118.0 } else { 132.0 };
 
         let content_x = main_x + pad;
         let full_w = (main_w - pad * 2.0).max(0.0);
@@ -2491,8 +2491,8 @@ impl Ui {
 
         l.cards = cards;
 
-        let col_w = (content_w - 4.0 * stat_gap) / 5.0;
-        for i in 0..5 {
+        let col_w = (content_w - 2.0 * stat_gap) / 3.0;
+        for i in 0..3 {
             l.stats.push(R::new(
                 content_x + i as f32 * (col_w + stat_gap),
                 stats_top,
@@ -3931,104 +3931,190 @@ impl Ui {
             None => "—".to_string(),
         };
         let next_late = next.is_some_and(|r| r.due < now);
-        let next_sub = next
+
+        // Fintrack-style stat cards: icon+label row with a delta pill,
+        // big numeral, sub-label, and a real-data viz along the bottom
+        // (created-history ticks / next-7-days due bars / time-to-due
+        // progress bar). Three cards: Active, Due today, Next up.
+        let next_title = next
             .map(|r| r.message.clone())
             .unwrap_or_else(|| "Nothing scheduled".into());
-        let next_label = if next_late {
-            "Next up · overdue"
-        } else {
-            "Next up"
+        let next_tag = next.and_then(|r| r.tags.first().cloned());
+        let created_ticks: Vec<usize> = (0..14)
+            .map(|d| {
+                let day = now.date_naive() - chrono::Duration::days(13 - d);
+                self.reminders
+                    .iter()
+                    .filter(|r| r.created.is_some_and(|c| c.date_naive() == day))
+                    .count()
+            })
+            .collect();
+        let due_bars: Vec<usize> = (0..7)
+            .map(|d| {
+                let day = now.date_naive() + chrono::Duration::days(d);
+                self.reminders
+                    .iter()
+                    .filter(|r| !r.fired && r.due.date_naive() == day)
+                    .count()
+            })
+            .collect();
+        let progress = match next {
+            Some(r) if r.due < now => 1.0f32,
+            Some(r) => match r.created {
+                Some(created) if r.due > created => ((now - created).num_seconds() as f32
+                    / (r.due - created).num_seconds() as f32)
+                    .clamp(0.0, 1.0),
+                _ => 0.0,
+            },
+            None => 0.0,
         };
 
-        let values: [(&str, String, &str, String, bool); 5] = [
-            (
-                "layers",
-                s.active.to_string(),
-                "Active reminders",
-                format!("{} in total", s.total),
-                false,
-            ),
-            (
-                "clock",
-                s.today.to_string(),
-                "Due today",
-                "still ahead".to_string(),
-                false,
-            ),
-            (
-                "alert",
-                s.overdue.to_string(),
-                "Overdue",
-                "needs attention".to_string(),
-                s.overdue > 0,
-            ),
-            (
-                "repeat",
-                s.repeating.to_string(),
-                "Repeating",
-                "recurring schedules".to_string(),
-                false,
-            ),
-            ("bell", next_in, next_label, next_sub, false),
+        struct StatCard {
+            icon: &'static str,
+            label: &'static str,
+            value: String,
+            sub: String,
+            sub_red: bool,
+            pill: String,
+            pill_bg: Color,
+            pill_fg: Color,
+        }
+        let cards = [
+            StatCard {
+                icon: "layers",
+                label: "Active",
+                value: s.active.to_string(),
+                sub: format!("{} repeating \u{b7} {} total", s.repeating, s.total),
+                sub_red: false,
+                pill: format!("{} today", s.today),
+                pill_bg: t.blue_bg,
+                pill_fg: t.blue,
+            },
+            StatCard {
+                icon: "clock",
+                label: "Due today",
+                value: s.today.to_string(),
+                sub: if s.overdue > 0 {
+                    format!("{} overdue", s.overdue)
+                } else {
+                    "All on time".into()
+                },
+                sub_red: s.overdue > 0,
+                pill: if s.overdue > 0 {
+                    format!("{} late", s.overdue)
+                } else {
+                    "On track".into()
+                },
+                pill_bg: if s.overdue > 0 { t.red_bg } else { t.green_bg },
+                pill_fg: if s.overdue > 0 { t.red } else { t.green },
+            },
+            StatCard {
+                icon: "bell",
+                label: "Next up",
+                value: next_in.clone(),
+                sub: next_title,
+                sub_red: next_late,
+                pill: next_tag
+                    .map(|tag| format!("#{tag}"))
+                    .unwrap_or_else(|| "Scheduled".into()),
+                pill_bg: if next_late { t.red_bg } else { t.brand_bg },
+                pill_fg: if next_late { t.red } else { t.blue },
+            },
         ];
 
         for (i, r) in l.stats.iter().enumerate() {
-            panel(c, &t, *r, if compact { 12.0 } else { 16.0 });
-            let (icon, value, label, sub, red) = &values[i];
-            let (ic, tx) = if compact {
-                (R::new(r.x + 13.0, r.y + 13.0, 26.0, 26.0), r.x + 13.0)
-            } else {
-                (
-                    R::new(r.x + 17.0, r.y + 19.0, 34.0, 34.0),
-                    r.x + 17.0 + 34.0 + 14.0,
-                )
-            };
-            let ibg = if *red { t.red_bg } else { t.wash(0.035) };
-            let iborder = if *red {
-                rgba(255, 120, 125, 0.25)
-            } else {
-                t.line
-            };
-            boxed(c, ic, if compact { 8.0 } else { 10.0 }, ibg, iborder);
-            let isz = if compact { 13.0 } else { 15.0 };
-            icons::draw(
-                c,
-                icon,
-                ic.x + (ic.w - isz) / 2.0,
-                ic.y + (ic.h - isz) / 2.0,
-                isz,
-                fade(if *red { t.red } else { t.ink }, 0.9),
-            );
+            let card = &cards[i];
+            panel(c, &t, *r, 10.0);
 
-            // Stat numerals: Inter 28/32 weight 500 (compact 22/26). One
-            // sans family for all numbers, countdown tile included — the
-            // old serif numerals + mono countdown made the dashboard
-            // read as three different apps. Medium, not Semibold:
-            // same inverse weight-size law as the page title.
-            let (size, lh) = if compact {
-                (22.0, 26.0 / 22.0)
-            } else {
-                (28.0, 32.0 / 28.0)
-            };
-            let vstyle = sans(size, Weight::MEDIUM, t.ink).line_height(lh);
-            let top = if compact {
-                r.y + 46.0 + (26.0 - size * lh) / 2.0
-            } else {
-                r.y + 19.0 + (34.0 - size * lh) / 2.0
-            };
-            self.text.draw(c, tx, top, value, &vstyle);
+            let ic = R::new(r.x + 16.0, r.y + 14.0, 26.0, 26.0);
+            boxed(c, ic, 8.0, t.wash(0.035), t.line);
+            icons::draw(c, card.icon, ic.x + 6.0, ic.y + 6.0, 14.0, fade(t.ink, 0.9));
+            let lstyle = sans(12.5, Weight::MEDIUM, t.muted).line_height(1.5);
+            self.text
+                .draw(c, ic.right() + 10.0, r.y + 17.0, card.label, &lstyle);
 
-            let (lsize, ltop) = if compact {
-                (10.5, r.y + 74.0)
-            } else {
-                (12.0, r.y + 19.0 + 34.0 + 5.0)
-            };
-            let lstyle = sans(lsize, Weight::NORMAL, t.muted).line_height(1.5);
-            self.text.draw(c, tx, ltop, label, &lstyle);
+            if r.w >= 160.0 {
+                let pstyle = sans(11.0, Weight::MEDIUM, card.pill_fg);
+                let tw = self.text.measure(&card.pill, &pstyle, c.scale).width;
+                let pr = R::new(r.right() - 16.0 - (tw + 16.0), r.y + 16.0, tw + 16.0, 22.0);
+                c.fill_rr(pr, 11.0, card.pill_bg);
+                self.text
+                    .draw(c, pr.x + 8.0, pr.y + 2.0, &card.pill, &pstyle);
+            }
 
-            if !compact {
-                let sstyle = sans(11.0, Weight::NORMAL, t.faint).line_height(1.5);
-                self.text.draw(c, tx, ltop + 18.0 + 2.0, sub, &sstyle);
+            let vsize = if compact { 24.0 } else { 30.0 };
+            let vstyle = sans(vsize, Weight::MEDIUM, t.ink).line_height(1.1);
+            self.text
+                .draw(c, r.x + 16.0, r.y + 46.0, &card.value, &vstyle);
+
+            let sstyle = sans(
+                12.0,
+                Weight::NORMAL,
+                if card.sub_red { t.red } else { t.muted },
+            )
+            .line_height(1.5)
+            .ellipsis(true)
+            .max_width(r.w - 32.0);
+            self.text
+                .draw(c, r.x + 16.0, r.y + 82.0, &card.sub, &sstyle);
+
+            // Bottom viz, from real reminder data.
+            let viz_base = r.bottom() - 14.0;
+            let avail = r.w - 32.0;
+            match i {
+                0 => {
+                    let n = created_ticks.len() as f32;
+                    let step = avail / n;
+                    let barw = (step - 2.0).clamp(2.0, 5.0);
+                    let maxv = created_ticks.iter().copied().max().unwrap_or(0) as f32;
+                    for (j, v) in created_ticks.iter().enumerate() {
+                        let h = 4.0 + (*v as f32 / maxv.max(1.0)) * 10.0;
+                        let col = if j + 1 == created_ticks.len() {
+                            t.brand
+                        } else {
+                            fade(t.brand, 0.5)
+                        };
+                        c.fill_rr(
+                            R::new(r.x + 16.0 + j as f32 * step, viz_base - h, barw, h),
+                            2.0,
+                            col,
+                        );
+                    }
+                }
+                1 => {
+                    let n = due_bars.len() as f32;
+                    let step = avail / n;
+                    let barw = (step - 4.0).clamp(3.0, 10.0);
+                    let maxv = due_bars.iter().copied().max().unwrap_or(0) as f32;
+                    for (j, v) in due_bars.iter().enumerate() {
+                        let h = 4.0 + (*v as f32 / maxv.max(1.0)) * 14.0;
+                        let col = if j == 0 {
+                            if s.overdue > 0 {
+                                t.red
+                            } else {
+                                t.brand
+                            }
+                        } else {
+                            t.wash(0.28)
+                        };
+                        c.fill_rr(
+                            R::new(r.x + 16.0 + j as f32 * step, viz_base - h, barw, h),
+                            2.0,
+                            col,
+                        );
+                    }
+                }
+                _ => {
+                    let track = R::new(r.x + 16.0, viz_base - 6.0, avail, 6.0);
+                    c.fill_rr(track, 3.0, t.wash(0.08));
+                    if progress > 0.0 {
+                        c.fill_rr(
+                            R::new(track.x, track.y, (track.w * progress).max(6.0), track.h),
+                            3.0,
+                            if next_late { t.red } else { t.brand },
+                        );
+                    }
+                }
             }
         }
 
